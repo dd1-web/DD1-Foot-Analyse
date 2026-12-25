@@ -1,0 +1,6 @@
+{
+  "bookmakers": ["winamax_fr", "unibet_fr", "betclic_fr", "pmu_fr", "pinnacle"],
+  "markets": "h2h,totals",
+  "cacheTtlSec": 600,
+  "pollIntervalSec": 600
+}
