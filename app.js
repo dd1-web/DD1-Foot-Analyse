@@ -1325,7 +1325,7 @@ function renderDetail() {
   $("#detailContent").innerHTML =
     heroHTML(ev, d.positions) +
     weatherSectionHTML(ev, d.weather) +
-    oddsSectionHTML(ev) +
+    oddsSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
     booksSectionHTML(ev) +
     modelSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
     xgSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
@@ -1414,7 +1414,7 @@ function updateOddsSections(before, after) {
   const box = document.querySelector("[data-odds-box]");
   if (box) {
     const tmp = document.createElement("div");
-    tmp.innerHTML = oddsSectionHTML(state.detailData.ev);
+    tmp.innerHTML = oddsSectionHTML(state.detailData.ev, state.detailData.homeAnalysis, state.detailData.awayAnalysis);
     const parent = box.parentElement;
     parent.replaceChild(tmp.firstElementChild, box);
     /* flash des cotes modifiées */
@@ -1442,7 +1442,16 @@ function updateOddsSections(before, after) {
 }
 
 /* ---------- Sections détail ---------- */
-function oddsSectionHTML(ev) {
+function oddValueClass(edge, minEdge) {
+  if (edge === null || edge === undefined) return "";
+  const threshold = minEdge || 0.05;
+  if (edge >= threshold + 0.05) return "odd-value-fav";
+  if (edge >= threshold) return "odd-value-slight";
+  if (edge <= -threshold) return "odd-value-avoid";
+  return "";
+}
+
+function oddsSectionHTML(ev, homeA, awayA) {
   const o = state.oddsByEvent.get(ev.id);
   const stamp = `<span class="sub" data-odds-updated>${o ? "flux temps réel · maj manuelle possible" : ""}</span>`;
   if (!o) {
@@ -1450,6 +1459,22 @@ function oddsSectionHTML(ev) {
       <p class="hint">Les cotes de ce match ne sont pas encore disponibles dans le flux.</p></div>`;
   }
   const probs = impliedProbs([o.home, o.draw, o.away]);
+  /* Code couleur : compare le modèle xG aux cotes du marché.
+     Vert = value (modèle > marché), Rouge = à éviter (modèle < marché). */
+  let modelEdges = { home: null, draw: null, away: null };
+  if (homeA && awayA) {
+    try {
+      const lam = lambdasFor(homeA, awayA);
+      if (lam) {
+        const model = poissonModel(lam.home, lam.away);
+        const fair = impliedProbs([o.home, o.draw, o.away]);
+        if (fair[0] !== null) modelEdges.home = model.home - fair[0];
+        if (fair[1] !== null) modelEdges.draw = model.draw - fair[1];
+        if (fair[2] !== null) modelEdges.away = model.away - fair[2];
+      }
+    } catch (_) { /* modèle indisponible */ }
+  }
+  const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   /* Unibet n'est visible QUE si l'écart est significatif (>= 5 %) : alerte rouge clignotante.
      Sinon, rien n'est affiché — les cotes Unibet restent un relevé backend. */
   const mvU = state.movesByEvent.get(ev.id);
@@ -1465,8 +1490,8 @@ function oddsSectionHTML(ev) {
       ubAlertHTML = `<div class="unibet-alert-box" role="alert">ALERTE — écart significatif chez Unibet sur le ${bestUb.lbl} : cote ${bestUb.odd.toFixed(2)} (+${Math.round(bestUb.d * 100)} % par rapport à la cote affichée)</div>`;
     }
   }
-  const big = (key, lbl, val, ch, pr, recAttr) => `
-    <div class="odd-big${recAttr ? " recordable" : ""}" data-odd-key="${key}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}>
+  const big = (key, lbl, val, ch, pr, recAttr, valueClass) => `
+    <div class="odd-big${recAttr ? " recordable" : ""}${valueClass ? " " + valueClass : ""}" data-odd-key="${key}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}>
       <div class="lbl">${lbl}</div><div class="val">${val !== null && val !== undefined ? val.toFixed(2) : "—"}</div>
       <span class="mv ${ch < 0 ? "down" : ch > 0 ? "up" : ""}">${ch < 0 ? "▼ en baisse" : ch > 0 ? "▲ en hausse" : ""}</span>
       ${pr !== null && pr !== undefined ? `<div class="prob">${pct(pr)} implicite</div>` : ""}
@@ -1486,11 +1511,18 @@ function oddsSectionHTML(ev) {
 
   return `<section class="section" data-odds-box>
     <h3>Cotes en temps réel ${stamp}</h3>
-    <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. Rafraîchissement automatique toutes les 30 s si l'interrupteur « Cotes live » est activé.</p>
+    <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 30 s si « Cotes live » activé.</p>
+    <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
+      <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Plus efficient que les bookmakers — sert de référence « cote juste ».</p>
+        <p style="margin-bottom:0"><b style="color:var(--txt)">Value</b> = quand le modèle xG donne une proba supérieure au marché. Cote verte = le bookmaker paie plus que la vraie probabilité.</p>
+      </div>
+    </details>
     <div class="odds-grid">
-      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null)}
-      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null)}
-      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null)}
+      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
+      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
+      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
     </div>
     ${ubAlertHTML}
     ${polyHTML}
