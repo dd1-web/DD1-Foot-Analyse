@@ -1,0 +1,19 @@
+DD1 Foot Analyse — Commande d'installation
+==========================================
+
+Copiez la ligne ci-dessous dans Termux sur votre smartphone :
+
+curl -sL https://raw.githubusercontent.com/dd1-web/DD1-Foot-Analyse/main/install.sh | bash
+
+Instructions :
+1. Ouvrez Termux sur votre smartphone
+2. Collez la commande ci-dessus (long appui → Coller)
+3. Appuyez sur Entrée
+4. L'installation se lance automatiquement
+
+Après installation, l'app s'ouvrira dans votre navigateur à :
+http://127.0.0.1:8080/
+
+Pour relancer plus tard :
+- Termux:Widget → toucher « DD1 Foot Analyse »
+- ou taper « dd1 » dans Termux
