@@ -1,28 +1,50 @@
 {
   "name": "DD1 Foot Analyse",
   "short_name": "DD1 Foot",
-  "description": "Aide à la décision paris sportifs (xG, occasions, absents, cotes live)",
+  "description": "Aide à la décision paris sportifs football — xG, occasions, absents, cotes temps réel, comparateur multi-books",
+  "id": "/dd1-foot-analyse",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "portrait",
   "background_color": "#0b0f14",
-  "theme_color": "#0b0f14",
+  "theme_color": "#ea580c",
+  "categories": ["sports", "utilities"],
+  "lang": "fr-FR",
+  "dir": "ltr",
   "icons": [
     {
       "src": "icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "icons/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Matchs du jour",
+      "short_name": "Matchs",
+      "url": "./",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Mes paris",
+      "short_name": "Paris",
+      "url": "./#bets",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

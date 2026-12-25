@@ -1,0 +1,80 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# DD1 Foot Analyse — Script d'installation unique
+# Copiez cette commande dans Termux et elle fera tout automatiquement :
+#   curl -sL https://raw.githubusercontent.com/dd1-web/DD1-Foot-Analyse/main/install.sh | bash
+
+set -e
+
+APP_NAME="DD1-Foot-Analyse"
+REPO_URL="https://github.com/dd1-web/DD1-Foot-Analyse"
+INSTALL_DIR="$HOME/$APP_NAME"
+
+echo "========================================"
+echo "  DD1 Foot Analyse — Installation"
+echo "========================================"
+echo ""
+
+# 1. Vérifier/installer Python3
+if ! command -v python3 &> /dev/null; then
+    echo "[1/5] Installation de Python3..."
+    pkg install -y python
+else
+    echo "[1/5] Python3 déjà installé ✓"
+fi
+
+# 2. Télécharger l'application
+echo "[2/5] Téléchargement de l'application..."
+if [ -d "$INSTALL_DIR" ]; then
+    echo "  Dossier existant trouvé, mise à jour..."
+    rm -rf "$INSTALL_DIR"
+fi
+mkdir -p "$INSTALL_DIR"
+cd "$INSTALL_DIR"
+
+# Télécharger via GitHub API (tarball)
+curl -sL "$REPO_URL/archive/refs/heads/main.tar.gz" -o app.tar.gz
+tar -xzf app.tar.gz --strip-components=1
+rm app.tar.gz
+
+# 3. Permissions scripts
+chmod +x lancer.sh 2>/dev/null || true
+
+# 4. Créer le lanceur widget Termux:Widget
+echo "[3/5] Configuration du lanceur..."
+mkdir -p "$HOME/.shortcuts"
+cat > "$HOME/.shortcuts/DD1 Foot Analyse" << 'LAUNCHER'
+#!/data/data/com.termux/files/usr/bin/bash
+cd "$HOME/DD1-Foot-Analyse" || exit 1
+pkill -f "python3 server.py" 2>/dev/null
+sleep 0.3
+nohup python3 server.py > server.log 2>&1 &
+echo $! > server.pid
+sleep 1
+termux-open-url "http://127.0.0.1:8080/" 2>/dev/null || am start -a android.intent.action.VIEW -d "http://127.0.0.1:8080/" >/dev/null 2>&1
+termux-toast "DD1 Foot Analyse lancé" 2>/dev/null
+LAUNCHER
+chmod +x "$HOME/.shortcuts/DD1 Foot Analyse"
+
+# 5. Créer un alias court
+mkdir -p "$HOME/bin"
+cat > "$HOME/bin/dd1" << 'ALIAS'
+#!/data/data/com.termux/files/usr/bin/bash
+cd "$HOME/DD1-Foot-Analyse" && exec ./lancer.sh
+ALIAS
+chmod +x "$HOME/bin/dd1"
+
+echo ""
+echo "========================================"
+echo "  Installation terminée !"
+echo "========================================"
+echo ""
+echo "Pour lancer l'application :"
+echo "  1. Ouvrez Termux:Widget"
+echo "  2. Touchez le raccourci 'DD1 Foot Analyse'"
+echo "     (ou tapez 'dd1' dans Termux)"
+echo ""
+echo "Puis ouvrez : http://127.0.0.1:8080/"
+echo ""
+echo "Pour mettre à jour : relancez cette commande d'installation."
+echo "Vos paris sont conservés dans historique_bets.json"
+echo ""
