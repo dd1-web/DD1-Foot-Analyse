@@ -1,2 +1,73 @@
-# DD1-Foot-Analyse
-Analyse de Paris Sportifs Football
+# DD1 Foot Analyse
+
+Application mobile d'aide à la décision pour paris sportifs football.
+Basée sur l'analyse des **5 derniers matchs** (xG, grosses occasions, absents)
+et la comparaison avec les cotes des bookmakers.
+
+## Installation rapide (Termux)
+
+Copiez cette commande unique dans Termux :
+
+```bash
+curl -sL https://raw.githubusercontent.com/dd1-web/DD1-Foot-Analyse/main/install.sh | bash
+```
+
+Le script installe Python, télécharge l'app, configure le lanceur et ouvre l'application.
+
+### Lancement manuel
+
+```bash
+cd ~/DD1-Foot-Analyse
+sh lancer.sh
+```
+
+Puis ouvrez **http://127.0.0.1:8080/** dans votre navigateur.
+
+### Raccourci Termux:Widget
+
+Après installation, un raccourci **« DD1 Foot Analyse »** apparaît dans Termux:Widget.
+Un simple toucher lance l'app et ouvre le navigateur.
+
+## Installation comme application (PWA)
+
+1. Ouvrez http://127.0.0.1:8080/ dans Chrome
+2. Menu ⋮ → **« Installer l'application »** ou **« Ajouter à l'écran d'accueil »**
+3. L'app apparaît avec son icône, comme une vraie application
+
+## Fonctionnalités
+
+- **Matchs sur 5 jours** : 12 compétitions (Top 5 + coupes d'Europe)
+- **Cotes temps réel** : 1X2, BTTS, Over/Under 2.5, double chance
+- **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
+- **Modèle xG** : probabilités de Poisson-based avec verdict « valeur / pas de valeur »
+- **Gestion de bankroll** : paper trading, PnL, ROI, calibration du modèle
+- **Météo au stade** : impact possible sur le jeu
+- **Absents et compositions** : informations en temps réel
+
+## Configuration
+
+La clé API The Odds API (pour le comparateur multi-books) se configure dans
+l'app : **Mes paris → Comparateur de cotes**.
+
+## Données
+
+- Vos paris sont sauvegardés dans `historique_bets.json` (dossier de l'app)
+- Export CSV disponible depuis la vue « Mes paris »
+- Les données de cotes sont relevées toutes les 5 minutes (`odds_snapshots.jsonl`)
+
+## Sources de données
+
+- **SofaScore** : matchs, statistiques xG, cotes (API publique)
+- **The Odds API** : comparateur multi-bookmakers (clé requise)
+- **Unibet/Kambi** : cotes Unibet Belgique (backend)
+- **Polymarket** : probabilités de marché (backend)
+- **Open-Meteo** : météo (sans clé)
+
+## Avertissement
+
+Outil d'aide à la décision basé sur des statistiques. Aucun résultat ne peut être garanti.
+Vérifiez toujours les cotes chez votre bookmaker. Jouez de façon responsable.
+
+## Licence
+
+Usage personnel.

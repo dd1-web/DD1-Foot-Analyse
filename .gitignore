@@ -1,0 +1,7 @@
+historique_bets.json
+odds_snapshots.jsonl
+odds_api_cache.json
+*.log
+*.pid
+__pycache__/
+*.pyc
