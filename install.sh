@@ -15,7 +15,7 @@ echo "========================================"
 echo ""
 
 # 1. Vérifier/installer Python3
-if ! command -v python3 &> /dev/null; then
+if ! command -v python3 > /dev/null 2>&1; then
     echo "[1/5] Installation de Python3..."
     pkg install -y python
 else

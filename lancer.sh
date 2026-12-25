@@ -11,7 +11,7 @@ echo "========================================"
 echo ""
 
 # Vérifier Python3
-if ! command -v python3 &> /dev/null; then
+if ! command -v python3 > /dev/null 2>&1; then
     echo "Python3 n'est pas installé. Installez-le avec :"
     echo "  pkg install python"
     exit 1
