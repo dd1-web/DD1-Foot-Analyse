@@ -1512,6 +1512,13 @@ function oddsSectionHTML(ev, homeA, awayA) {
   return `<section class="section" data-odds-box>
     <h3>Cotes en temps réel ${stamp}</h3>
     <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 30 s si « Cotes live » activé.</p>
+    <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
+      <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Plus efficient que les bookmakers — sert de référence « cote juste ».</p>
+        <p style="margin-bottom:0"><b style="color:var(--txt)">Value</b> = quand le modèle xG donne une proba supérieure au marché. Cote verte = le bookmaker paie plus que la vraie probabilité.</p>
+      </div>
+    </details>
     <div class="odds-grid">
       ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
       ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
