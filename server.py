@@ -794,6 +794,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "defaultStake": float(settings.get("defaultStake", 20)),
                     "minEdge": min(0.5, max(0.0, float(settings.get("minEdge", 0.05)))),
                     "kellyFrac": min(1.0, max(0.05, float(settings.get("kellyFrac", 0.125)))),
+                    "dcRho": min(0.5, max(-0.5, float(settings.get("dcRho", 0.0)))),
                 },
                 "bets": data["bets"][:5000],
             }
