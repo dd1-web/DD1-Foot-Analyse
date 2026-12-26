@@ -62,12 +62,8 @@ sleep 0.3
 nohup python3 server.py > server.log 2>&1 &
 echo $! > server.pid
 sleep 1
-# Ouvre Chrome en navigation privée (fenêtre séparée — ne touche ni aux onglets
-# normaux ni aux données Chrome normales ; les paris restent sur le serveur)
-am start -a android.intent.action.VIEW -d "http://127.0.0.1:8080/" \
-    -n com.android.chrome/.Main --incognito >/dev/null 2>&1 || \
-termux-open-url "http://127.0.0.1:8080/" 2>/dev/null
-termux-toast "DD1 Foot Analyse lancé (navigation privée)" 2>/dev/null
+termux-open-url "http://127.0.0.1:8080/" 2>/dev/null || am start -a android.intent.action.VIEW -d "http://127.0.0.1:8080/" >/dev/null 2>&1
+termux-toast "DD1 Foot Analyse lancé" 2>/dev/null
 LAUNCHER
 chmod +x "$HOME/.shortcuts/DD1 Foot Analyse"
 
