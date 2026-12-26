@@ -148,10 +148,6 @@ const inflight = new Map();
    sert le cache même expiré. Un succès réinitialise le backoff. */
 const backoffUntil = new Map();   // key -> timestamp ms
 const backoffCount = new Map();   // key -> nombre d'échecs consécutifs
-/* Clés servies depuis un cache PÉRIMÉ (mode hors-ligne/backoff). Sert à ne
-   pas afficher de données dynamiques obsolètes (ex: minutes de match en
-   direct) quand la source est inaccessible — on affiche « LIVE » sans minute
-   plutôt qu'un temps faux. */
 const staleKeys = new Set();
 let running = 0; const queue = [];
 function schedule(fn) {
@@ -167,8 +163,9 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
   if (!bypass) {
     const boUntil = backoffUntil.get(key) || 0;
     if (boUntil > Date.now()) {
+      staleKeys.add(key);
       const hit = cacheGet(key, 0); // sert le cache même expiré pendant le backoff
-      if (hit !== null) { staleKeys.add(key); return hit; }
+      if (hit !== null) return hit;
       const err = new Error("HTTP 403 (backoff actif)");
       err.code = "backoff";
       throw err;
@@ -176,7 +173,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
   }
   if (!bypass && ttl > 0) {
     const hit = cacheGet(key, ttl);
-    if (hit !== null) { staleKeys.delete(key); return hit; }
+    if (hit !== null) return hit;
   }
   if (!bypass && inflight.has(key)) return inflight.get(key);
   const doFetch = async () => {
@@ -194,10 +191,11 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
-      staleKeys.delete(key);                              // données fraîches
+      staleKeys.delete(key);
       if (ttl > 0 && !bypass) cacheSet(key, data);
       return data;
     } catch (err) {
+      staleKeys.add(key);
       /* Mode hors-ligne / dégradé : en cas d'échec réseau ou HTTP et si un cache
          existe (même expiré), le servir pour que l'app s'ouvre avec les matchs en
          mémoire même si SofaScore est inaccessible. Les appels forcés (bypass)
@@ -838,11 +836,19 @@ async function loadCompetitionFixtures(comp) {
   for (const kind of ["next", "last"]) {
     for (const pg of pages[kind]) {
       try {
-        const data = await fetchJSON(`${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`, { ttl: TTL.fixtures });
+        const url = `${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`;
+        const wasStale = staleKeys.has(url);
+        const data = await fetchJSON(url, { ttl: TTL.fixtures });
+        const isStale = staleKeys.has(url);
         for (const ev of data.events || []) {
+          const eventKey = `${API}/event/${ev.id}`;
+          if (isStale) staleKeys.add(eventKey);
+          else if (wasStale) staleKeys.delete(eventKey);
           if (ev.startTimestamp >= windowStart && ev.startTimestamp < windowEnd) seen.set(ev.id, ev);
         }
-      } catch (e) { /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */ }
+      } catch (e) { /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */
+        for (const ev of state.compEvents.get(comp.tid) || []) staleKeys.add(`${API}/event/${ev.id}`);
+      }
     }
   }
   const list = [...seen.values()].sort((a, b) => a.startTimestamp - b.startTimestamp);
@@ -945,20 +951,10 @@ function isLive(ev) { return statusOf(ev) === "inprogress"; }
 function isFinished(ev) { return statusOf(ev) === "finished"; }
 function liveLabel(ev) {
   if (!isLive(ev)) return null;
-  /* Fraîcheur (§demande utilisateur) : ne pas afficher de minutes si les données
-     de l'événement sont servies depuis un cache périmé (mode hors-ligne) — les
-     minutes seraient fausses. On affiche « LIVE » sans minute dans ce cas. */
   if (staleKeys.has(`${API}/event/${ev.id}`)) return "LIVE";
   const st = ev.status || {};
   if (st.description) return st.description;
   if (typeof st.minute === "number") return st.minute + "'";
-  /* Repli : calculer le temps depuis currentPeriod/currentPeriodSec si
-     description/minute sont absents (ex: 2e mi-temps à 67' = 45 + 22'). */
-  if (typeof st.currentPeriodSec === "number" && typeof st.currentPeriod === "number") {
-    const base = [0, 0, 45, 90][st.currentPeriod] || 0;
-    const min = base + Math.floor(st.currentPeriodSec / 60);
-    if (min > 0) return min + "'";
-  }
   return "LIVE";
 }
 
@@ -1757,7 +1753,7 @@ function heroHTML(ev, positions) {
       ${esc(ev.venue ? ev.venue.name + (ev.venue.city ? ", " + ev.venue.city.name : "") : "")}
       ${ev.referee ? `<br>Arbitre : <b style="color:#38bdf8">${esc(ev.referee.name)}</b>` : ""}
     </div>
-    ${cd ? `<span class="countdown" data-countdown="${ev.startTimestamp}">Coup d'envoi ${esc(cd)}</span>` : ""}
+    ${cd ? `<span class="countdown" data-countdown="${ev.startTimestamp}">Coup d'envoi ${esc(cd)}</span>` : live ? `<span class="countdown live" data-live-clock>MATCH EN DIRECT</span>` : ""}
   </div>`;
 }
 
