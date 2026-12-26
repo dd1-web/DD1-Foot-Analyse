@@ -1114,12 +1114,36 @@ async function analyzeTeamLast5(teamId, count) {
     const sw = pairs.reduce((s, p) => s + p.w, 0);
     return pairs.reduce((s, p) => s + p.v * p.w, 0) / sw;
   };
+  /* Stats séparées domicile / extérieur (§5 CdC) : une équipe utilise ses stats
+     du lieu où elle joue. Moyennes simples + pondérées (temps × adversaire),
+     avec compteurs pour signaler les petits échantillons. */
+  const homeVenueRows = allRows.filter(r => r.venue === "D");
+  const awayVenueRows = allRows.filter(r => r.venue === "E");
+  const venueAvg = (vRows, key) => {
+    const vals = vRows.map(r => r[key]).filter(v => v !== null && v !== undefined);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+  const venueWeightedAvg = (vRows, key) => {
+    const pairs = vRows.map((r, i) => {
+      const timeW = Math.pow(0.85, i);
+      const oppW = r.oppStrength != null ? r.oppStrength : 1.0;
+      return { v: r[key], w: timeW * oppW };
+    }).filter(p => p.v !== null && p.v !== undefined);
+    if (!pairs.length) return null;
+    const sw = pairs.reduce((s, p) => s + p.w, 0);
+    return pairs.reduce((s, p) => s + p.v * p.w, 0) / sw;
+  };
   const analysis = {
     rows,
     n: rows.length,
     seasonN: seasonRows.length,
     seasonAvgXgf: seasonAvg("xgf"), seasonAvgXga: seasonAvg("xga"),
     seasonWAvgXgf: seasonWeightedAvg("xgf"), seasonWAvgXga: seasonWeightedAvg("xga"),
+    homeVenueN: homeVenueRows.length, awayVenueN: awayVenueRows.length,
+    homeVenueAvgXgf: venueAvg(homeVenueRows, "xgf"), homeVenueAvgXga: venueAvg(homeVenueRows, "xga"),
+    awayVenueAvgXgf: venueAvg(awayVenueRows, "xgf"), awayVenueAvgXga: venueAvg(awayVenueRows, "xga"),
+    homeVenueWAvgXgf: venueWeightedAvg(homeVenueRows, "xgf"), homeVenueWAvgXga: venueWeightedAvg(homeVenueRows, "xga"),
+    awayVenueWAvgXgf: venueWeightedAvg(awayVenueRows, "xgf"), awayVenueWAvgXga: venueWeightedAvg(awayVenueRows, "xga"),
     avgXgf: avg("xgf"), avgXga: avg("xga"),
     wAvgXgf: weightedAvg("xgf"), wAvgXga: weightedAvg("xga"),
     avgXgotFor: avg("xgotFor"), avgXgotAgainst: avg("xgotAgainst"),
@@ -1685,6 +1709,17 @@ function lambdasFor(homeA, awayA, opts = {}) {
   let hDef = useW && homeA.wAvgXga != null ? homeA.wAvgXga : homeA.avgXga;
   let aAtt = useW && awayA.wAvgXgf != null ? awayA.wAvgXgf : awayA.avgXgf;
   let aDef = useW && awayA.wAvgXga != null ? awayA.wAvgXga : awayA.avgXga;
+  /* Séparation domicile / extérieur (§5 CdC) : homeA joue à domicile du match
+     analysé, awayA à l'extérieur. On utilise leurs stats du lieu si l'échantillon
+     est suffisant (≥ 3 matchs), sinon fallback sur la moyenne globale pondérée.
+     Les xG sont des estimations SofaScore (source tierce non certifiée). */
+  const MIN_VENUE_N = 3;
+  if (useW) {
+    if (homeA.homeVenueN >= MIN_VENUE_N && homeA.homeVenueWAvgXgf != null) hAtt = homeA.homeVenueWAvgXgf;
+    if (homeA.homeVenueN >= MIN_VENUE_N && homeA.homeVenueWAvgXga != null) hDef = homeA.homeVenueWAvgXga;
+    if (awayA.awayVenueN >= MIN_VENUE_N && awayA.awayVenueWAvgXgf != null) aAtt = awayA.awayVenueWAvgXgf;
+    if (awayA.awayVenueN >= MIN_VENUE_N && awayA.awayVenueWAvgXga != null) aDef = awayA.awayVenueWAvgXga;
+  }
   const seasonWeight = useW ? (opts.seasonWeight != null ? opts.seasonWeight : 0.25) : 0;
   if (seasonWeight > 0) {
     /* Blend avec la moyenne pondérée saison en cours, si disponible */
@@ -1826,7 +1861,7 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span></h3>
-    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
+    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats, estimations SofaScore), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>stats séparées domicile/extérieur de chaque équipe</b> (si ≥ 3 matchs au lieu, sinon moyenne globale), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
     ${verdict}
     ${agreeNote}
     <div class="lambdas">${lambdaChips.join("")}</div>
@@ -1927,12 +1962,14 @@ function xgSectionHTML(ev, homeA, awayA) {
         <div class="kpi"><div class="k-lbl">xG créés · 10 matchs</div><div class="k-val">${fmt2(h10.avgXgf)} / ${fmt2(a10.avgXgf)}</div></div>
         ${h20 && a20 && h20.avgXgf != null && a20.avgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · 20 matchs</div><div class="k-val">${fmt2(h20.avgXgf)} / ${fmt2(a20.avgXgf)}</div></div>` : ""}
         ${hSeason && aSeason && hSeason.seasonAvgXgf != null && aSeason.seasonAvgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · saison (${hSeason.seasonN}/${aSeason.seasonN} matchs)</div><div class="k-val">${fmt2(hSeason.seasonAvgXgf)} / ${fmt2(aSeason.seasonAvgXgf)}</div></div>` : ""}
+        ${homeA.homeVenueN >= 3 && awayA.awayVenueN >= 3 && homeA.homeVenueAvgXgf != null && awayA.awayVenueAvgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · lieu du match (D/${awayA.awayVenueN} E)</div><div class="k-val">${fmt2(homeA.homeVenueAvgXgf)} / ${fmt2(awayA.awayVenueAvgXgf)}</div></div>` : ""}
         <div class="kpi"><div class="k-lbl">xG encaissés · 5</div><div class="k-val">${fmt2(homeA.avgXga)} / ${fmt2(awayA.avgXga)}</div></div>
         <div class="kpi"><div class="k-lbl">xG encaissés · 10</div><div class="k-val">${fmt2(h10.avgXga)} / ${fmt2(a10.avgXga)}</div></div>
         ${h20 && a20 && h20.avgXga != null && a20.avgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · 20</div><div class="k-val">${fmt2(h20.avgXga)} / ${fmt2(a20.avgXga)}</div></div>` : ""}
         ${hSeason && aSeason && hSeason.seasonAvgXga != null && aSeason.seasonAvgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · saison</div><div class="k-val">${fmt2(hSeason.seasonAvgXga)} / ${fmt2(aSeason.seasonAvgXga)}</div></div>` : ""}
+        ${homeA.homeVenueN >= 3 && awayA.awayVenueN >= 3 && homeA.homeVenueAvgXga != null && awayA.awayVenueAvgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · lieu du match</div><div class="k-val">${fmt2(homeA.homeVenueAvgXga)} / ${fmt2(awayA.awayVenueAvgXga)}</div></div>` : ""}
       </div>
-      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10, 20 matchs et saison en cours servent au modèle de comparaison (référence saisonnière blendée à 25 % dans les lambdas, hypothèse §5 CdC à valider par backtesting).</p>`
+      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10, 20 matchs, saison en cours et lieu du match servent au modèle de comparaison (stats domicile/extérieur utilisées si ≥ 3 matchs au lieu, référence saisonnière blendée à 25 %, hypothèses §5 CdC à valider par backtesting).</p>`
     : "";
   const coverageNote = both && homeA.xgCoverage + awayA.xgCoverage === 0
     ? `<div class="err">Les xG ne sont pas publiés pour les derniers matchs de ces équipes (couverture statistique limitée). Les moyennes ci-dessous reposent uniquement sur les buts marqués/encaissés.</div>`
