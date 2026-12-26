@@ -460,6 +460,21 @@ function computeBetStats(bets) {
      plus proche de la réalité. */
   const duelBets = settled.filter(b => typeof b.brierPoisson === "number" && typeof b.brierDixon === "number");
   const avgOf = arr => arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : null;
+  /* Ablation fine (§10.4 CdC) : pour chaque axe d'ajustement, Brier moyen
+     « avec » (prob actif full) vs « sans » l'ajustement, sur les paris ayant
+     les deux probras. sansWins = nombre de paris où le « sans » est plus juste. */
+  const ablationAxes = [];
+  for (const [key, sansKey] of [["saison", "brierSansSaison"], ["pondération", "brierSansPondération"]]) {
+    let n = 0, sumFull = 0, sumSans = 0, sansWins = 0;
+    for (const b of settled) {
+      if (typeof b.prob !== "number" || typeof b[sansKey] !== "number") continue;
+      const R = b.status === "win" ? 1 : 0;
+      const full = (b.prob - R) ** 2;
+      sumFull += full; sumSans += b[sansKey]; n++;
+      if (b[sansKey] < full) sansWins++;
+    }
+    if (n > 0) ablationAxes.push({ key, n, brierFull: sumFull / n, brierSans: sumSans / n, sansWins });
+  }
   /* Métriques de calibration formelles (§7.5, §10 CdC) : Brier et Log Loss du
      modèle sur les paris réglés, comparés au marché (proba implicite sans
      marge, reconstruite fair = prob − edge). R = 1 si gagné, 0 si perdu.
@@ -485,6 +500,7 @@ function computeBetStats(bets) {
     brierModel: calN ? brierModelSum / calN : null,
     logLossModel: calN ? logLossSum / calN : null,
     brierMarket: calMarketN ? brierMarketSum / calMarketN : null,
+    ablation: ablationAxes,
     duelCount: duelBets.length,
     brierPoisson: avgOf(duelBets.map(b => b.brierPoisson)),
     brierDixon: avgOf(duelBets.map(b => b.brierDixon)),
@@ -589,6 +605,10 @@ async function settleOpenBets() {
       const R = out.status === "win" ? 1 : 0;
       bet.brierPoisson = typeof bet.probPoisson === "number" ? (bet.probPoisson - R) ** 2 : null;
       bet.brierDixon = typeof bet.probDixon === "number" ? (bet.probDixon - R) ** 2 : null;
+      /* Ablation fine (§10.4 CdC) : Brier des configurations « sans » pour
+         comparer avec/sans chaque ajustement (même rho actif que prob). */
+      bet.brierSansSaison = typeof bet.probSansSaison === "number" ? (bet.probSansSaison - R) ** 2 : null;
+      bet.brierSansPondération = typeof bet.probSansPondération === "number" ? (bet.probSansPondération - R) ** 2 : null;
       bet.settledAt = new Date().toISOString();
       changed = true;
     } catch (_) { /* on réessaiera au prochain passage */ }
@@ -2209,24 +2229,33 @@ function modelProbFor(market, sel) {
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
   return null;
 }
-/* Probas des DEUX modèles pour un pari (§10-12 CdC : versionner les modèles
-   pour comparer Poisson vs Dixon-Coles au règlement, sans doubler les paris).
-   probPoisson : rho = 0. probDixon : rho actif, ou −0.1 en arrière-plan si
-   le modèle actif est Poisson pur (rho = 0). Figé à la date d'enregistrement. */
+/* Probas des versions du modèle pour un pari (§10-12 CdC : versionner les
+   modèles et les paramètres pour l'ablation au règlement, sans doubler les
+   paris). Figé à la date d'enregistrement.
+   - poisson / dixon : duel de modèles (rho = 0 vs rho duel) sur lambdas full
+   - sansSaison : lambdas sans blend saisonnier, rho actif (axe « saison »)
+   - sansPondération : lambdas sur moyennes simples (useWeighted false),
+     rho actif (axe « pondération globale : recent+adversaire+lieu+saison ») */
 function dualModelProbsFor(d, market, sel) {
-  if (!d || !d.homeAnalysis || !d.awayAnalysis) return { poisson: null, dixon: null };
-  const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
-  if (!lam) return { poisson: null, dixon: null };
+  const empty = { poisson: null, dixon: null, sansSaison: null, sansPondération: null };
+  if (!d || !d.homeAnalysis || !d.awayAnalysis) return empty;
   const pick = m => {
     if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
     if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
     if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
     return null;
   };
-  const rhoDuel = currentRho() || -0.1;
+  const rhoActif = currentRho();
+  const rhoDuel = rhoActif || -0.1;
+  const lamFull = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
+  const lamNoSeason = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true, seasonWeight: 0 });
+  const lamSimple = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: false });
+  if (!lamFull) return empty;
   return {
-    poisson: pick(poissonModel(lam.home, lam.away, 0)),
-    dixon: pick(poissonModel(lam.home, lam.away, rhoDuel)),
+    poisson: pick(poissonModel(lamFull.home, lamFull.away, 0)),
+    dixon: pick(poissonModel(lamFull.home, lamFull.away, rhoDuel)),
+    sansSaison: lamNoSeason ? pick(poissonModel(lamNoSeason.home, lamNoSeason.away, rhoActif)) : null,
+    sansPondération: lamSimple ? pick(poissonModel(lamSimple.home, lamSimple.away, rhoActif)) : null,
   };
 }
 function openRecordModal(ds) {
@@ -2238,7 +2267,8 @@ function openRecordModal(ds) {
   const edge = num(ds.edge);
   const dual = dualModelProbsFor(d, ds.market, ds.sel);
   recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge,
-    probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson" };
+    probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson",
+    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération };
   $("#betModalMatch").textContent = `${ev.homeTeam.name} vs ${ev.awayTeam.name} · ${fmtDate(ev.startTimestamp)} ${fmtTime(ev.startTimestamp)}`;
   $("#betSelLabel").textContent = ds.label || ds.sel;
   const fairP = (prob !== null && edge !== null) ? prob - edge : null;
@@ -2279,6 +2309,7 @@ async function saveRecordedBet() {
     market: recordDraft.market, selection: recordDraft.selection, label: recordDraft.label,
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
+    probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
     modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? "poisson" : null),
     source: recordDraft.prob !== null ? "model" : "manual",
     status: "open", pnl: null, finalScore: null,
@@ -2526,6 +2557,11 @@ function renderBetsView() {
       </div>
       <p class="hint">Duel de modèles (§10 CdC) sur ${stats.duelCount} pari(s) réglé(s) avec les deux probras enregistrées : score de Brier = (proba − résultat)², plus petit = plus proche de la réalité. Compare les versions pour valider laquelle garder (§7.4 CdC).</p>` : ""}
       ${stats.calCount > 0 ? `<p class="hint" style="margin-top:8px"><b>Calibration (§7.5 CdC)</b> : Brier modèle <b>${stats.brierModel.toFixed(3)}</b>${stats.brierMarket != null ? ` vs marché <b class="${stats.brierModel <= stats.brierMarket ? "pnl-pos" : "pnl-neg"}">${stats.brierMarket.toFixed(3)}</b> ${stats.brierModel <= stats.brierMarket ? "— le modèle bat le marché" : "— le marché bat le modèle"}` : ""} · Log Loss <b>${stats.logLossModel.toFixed(3)}</b> <span class="sub">(sur ${stats.calCount} paris réglés ; Brier plus bas = mieux calibré, le modèle doit faire mieux que le marché)</span></p>` : ""}
+      ${stats.ablation && stats.ablation.length ? `<p class="hint" style="margin-top:6px"><b>Ablation (§10.4 CdC)</b> : ${stats.ablation.map(a => {
+        const helps = a.sansWins < a.n / 2;
+        const verdict = helps ? `<span class="pnl-pos">l'ajustement aide</span>` : a.sansWins > a.n / 2 ? `<span class="pnl-neg">l'ajustement nuit</span>` : `<span class="sub">neutre</span>`;
+        return `axe « ${a.key} » : Brier avec ${a.brierFull.toFixed(3)} / sans ${a.brierSans.toFixed(3)} → ${verdict} <span class="sub">(${a.n} paris)</span>`;
+      }).join(" · ")}</p>` : ""}
       ${groupTable("Par probabilité annoncée par le modèle", stats.byProb, k => k)}
       ${groupTable("Par marché", stats.byMarket, marketLabel)}
       ${groupTable("Par écart modèle / cote à la prise du pari", stats.byEdge, k => k)}
