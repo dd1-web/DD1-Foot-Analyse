@@ -460,8 +460,31 @@ function computeBetStats(bets) {
      plus proche de la réalité. */
   const duelBets = settled.filter(b => typeof b.brierPoisson === "number" && typeof b.brierDixon === "number");
   const avgOf = arr => arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : null;
+  /* Métriques de calibration formelles (§7.5, §10 CdC) : Brier et Log Loss du
+     modèle sur les paris réglés, comparés au marché (proba implicite sans
+     marge, reconstruite fair = prob − edge). R = 1 si gagné, 0 si perdu.
+     Brier plus bas = mieux calibré ; le modèle doit faire mieux que le marché. */
+  const clampP = p => Math.min(1 - 1e-6, Math.max(1e-6, p));
+  let brierModelSum = 0, logLossSum = 0, brierMarketSum = 0, calN = 0, calMarketN = 0;
+  for (const b of settled) {
+    if (typeof b.prob !== "number") continue;
+    const R = b.status === "win" ? 1 : 0;
+    const p = clampP(b.prob);
+    brierModelSum += (p - R) ** 2;
+    logLossSum += -(R * Math.log(p) + (1 - R) * Math.log(1 - p));
+    calN++;
+    if (typeof b.edge === "number") {
+      const fair = clampP(b.prob - b.edge);
+      brierMarketSum += (fair - R) ** 2;
+      calMarketN++;
+    }
+  }
   return {
     settledCount: settled.length, wins, losses: settled.length - wins, pnl, staked,
+    calCount: calN,
+    brierModel: calN ? brierModelSum / calN : null,
+    logLossModel: calN ? logLossSum / calN : null,
+    brierMarket: calMarketN ? brierMarketSum / calMarketN : null,
     duelCount: duelBets.length,
     brierPoisson: avgOf(duelBets.map(b => b.brierPoisson)),
     brierDixon: avgOf(duelBets.map(b => b.brierDixon)),
@@ -1859,8 +1882,23 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
 
+  /* Badge de confiance (§14 CdC) : synthétique, basé sur la couverture xG et la
+     taille d'échantillon du modèle principal. Une value avec confiance faible
+     est fragile — le title détaille les signaux. Sobre : un seul badge. */
+  const trustBadge = (() => {
+    const m = primary;
+    if (!m) return "";
+    const cov = m.coverage || 0;
+    const nMin = Math.min(m.nHome || 0, m.nAway || 0);
+    let level, cls;
+    if (cov >= 0.8 && nMin >= 10) { level = "haute"; cls = "pnl-pos"; }
+    else if (cov >= 0.5 && nMin >= 5) { level = "moyenne"; cls = ""; }
+    else { level = "faible"; cls = "pnl-neg"; }
+    return ` <span class="sub" title="Confiance estimée (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — une value avec confiance faible est fragile">· Confiance <b class="${cls}">${level}</b></span>`;
+  })();
+
   return `<section class="section" data-model-box>
-    <h3>Modèle xG <span class="sub">${sub}</span></h3>
+    <h3>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
     <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats, estimations SofaScore), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>stats séparées domicile/extérieur de chaque équipe</b> (si ≥ 3 matchs au lieu, sinon moyenne globale), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
     ${verdict}
     ${agreeNote}
@@ -2487,6 +2525,7 @@ function renderBetsView() {
         <div class="kpi"><div class="k-lbl">Paris où le modèle était plus proche</div><div class="k-val">Poisson ${stats.duelPoissonWins} · Dixon ${stats.duelDixonWins}${stats.duelTies ? ` · égalité ${stats.duelTies}` : ""}</div></div>
       </div>
       <p class="hint">Duel de modèles (§10 CdC) sur ${stats.duelCount} pari(s) réglé(s) avec les deux probras enregistrées : score de Brier = (proba − résultat)², plus petit = plus proche de la réalité. Compare les versions pour valider laquelle garder (§7.4 CdC).</p>` : ""}
+      ${stats.calCount > 0 ? `<p class="hint" style="margin-top:8px"><b>Calibration (§7.5 CdC)</b> : Brier modèle <b>${stats.brierModel.toFixed(3)}</b>${stats.brierMarket != null ? ` vs marché <b class="${stats.brierModel <= stats.brierMarket ? "pnl-pos" : "pnl-neg"}">${stats.brierMarket.toFixed(3)}</b> ${stats.brierModel <= stats.brierMarket ? "— le modèle bat le marché" : "— le marché bat le modèle"}` : ""} · Log Loss <b>${stats.logLossModel.toFixed(3)}</b> <span class="sub">(sur ${stats.calCount} paris réglés ; Brier plus bas = mieux calibré, le modèle doit faire mieux que le marché)</span></p>` : ""}
       ${groupTable("Par probabilité annoncée par le modèle", stats.byProb, k => k)}
       ${groupTable("Par marché", stats.byMarket, marketLabel)}
       ${groupTable("Par écart modèle / cote à la prise du pari", stats.byEdge, k => k)}
