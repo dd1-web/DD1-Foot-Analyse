@@ -36,6 +36,7 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8080"))
 UPSTREAM = "https://www.sofascore.com"
 BETS_FILE = Path(__file__).resolve().parent / "historique_bets.json"
+PREDICTIONS_FILE = Path(__file__).resolve().parent / "predictions.json"  # prédictions auto par fiche consultée (§13.4, §16 CdC)
 LEGACY_BETS_FILE = Path(__file__).resolve().parent / "bets.json"  # ancien nom, migré au démarrage
 BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125}, "bets": []}
 
@@ -747,6 +748,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_bets_export()
         elif path == "/api/bets":
             self.handle_bets_get()
+        elif path == "/api/predictions":
+            self.handle_predictions_get()
         elif path == "/api/closing":
             self.handle_closing()
         elif path == "/api/moves":
@@ -766,6 +769,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/bets":
             self.handle_bets_post()
+        elif path == "/api/predictions":
+            self.handle_predictions_post()
         elif path == "/api/odds-config":
             self.handle_odds_config_post()
         else:
@@ -802,6 +807,32 @@ class Handler(SimpleHTTPRequestHandler):
             tmp.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, BETS_FILE)
             self._send(200, "application/json", json.dumps({"ok": True, "count": len(clean["bets"])}).encode("utf-8"))
+        except Exception as e:
+            self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
+
+    # ---- Prédictions automatiques (predictions.json) : une entrée par fiche
+    # consultée, avec les probras de chaque configuration du modèle (§13.4,
+    # §16 CdC : enregistrer toutes les prédictions, pas seulement les paris).
+    def handle_predictions_get(self):
+        try:
+            data = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("predictions"), list):
+                data = {"predictions": []}
+        except Exception:
+            data = {"predictions": []}
+        self._send(200, "application/json", json.dumps(data).encode("utf-8"))
+
+    def handle_predictions_post(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            if not isinstance(data, dict) or not isinstance(data.get("predictions"), list):
+                raise ValueError("format invalide")
+            clean = {"predictions": data["predictions"][:20000]}
+            tmp = PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, PREDICTIONS_FILE)
+            self._send(200, "application/json", json.dumps({"ok": True, "count": len(clean["predictions"])}).encode("utf-8"))
         except Exception as e:
             self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
 
