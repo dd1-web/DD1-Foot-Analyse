@@ -246,19 +246,39 @@ function poissonPMF(k, lambda) {
   for (let i = 1; i <= k; i++) p *= lambda / i;
   return p;
 }
-function poissonModel(lambdaHome, lambdaAway) {
+function poissonModel(lambdaHome, lambdaAway, rho = 0) {
   const MAX = 10;
   const ph = [], pa = [];
   for (let k = 0; k <= MAX; k++) { ph.push(poissonPMF(k, lambdaHome)); pa.push(poissonPMF(k, lambdaAway)); }
+  /* Dixon-Coles (§7.3 CdC) : ajustement de dépendance sur les petits scores
+     (0-0, 1-0, 0-1, 1-1) via les facteurs τ. rho = 0 → Poisson pur (défaut).
+     Paramètre à estimer/valider par backtesting (§7.4 CdC) ; τ borné ≥ 0
+     pour éviter des probabilités négatives avec de grands lambdas. */
+  const tau = (i, j) => {
+    if (!rho) return 1;
+    let t = 1;
+    if (i === 0 && j === 0) t = 1 - lambdaHome * lambdaAway * rho;
+    else if (i === 1 && j === 0) t = 1 + lambdaAway * rho;
+    else if (i === 0 && j === 1) t = 1 + lambdaHome * rho;
+    else if (i === 1 && j === 1) t = 1 - rho;
+    return Math.max(0, t);
+  };
   let pHome = 0, pDraw = 0, pAway = 0, pOver25 = 0, pBtts = 0, totalExp = 0;
   for (let i = 0; i <= MAX; i++) for (let j = 0; j <= MAX; j++) {
-    const p = ph[i] * pa[j]; totalExp += p;
+    const p = ph[i] * pa[j] * tau(i, j); totalExp += p;
     if (i > j) pHome += p; else if (i === j) pDraw += p; else pAway += p;
     if (i + j > 2.5) pOver25 += p;
     if (i > 0 && j > 0) pBtts += p;
   }
   const norm = totalExp || 1;
   return { home: pHome / norm, draw: pDraw / norm, away: pAway / norm, over25: pOver25 / norm, btts: pBtts / norm };
+}
+
+/* Paramètre Dixon-Coles courant depuis les réglages (défaut 0 = Poisson pur).
+   Hypothèse à valider par backtesting avant usage en conditions réelles (§7.4 CdC). */
+function currentRho() {
+  const r = betsData.settings && betsData.settings.dcRho;
+  return typeof r === "number" ? r : 0;
 }
 
 /* Mise de Kelly prudente : fraction configurable (défaut 1/8), plafonnée à 8 % de bankroll */
@@ -348,7 +368,7 @@ function cachedValueFor(ev) {
   const lam = lambdasFor(ha, aa);
   if (!lam) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
-  const cands = modelCandidates(ev, poissonModel(lam.home, lam.away), o)
+  const cands = modelCandidates(ev, poissonModel(lam.home, lam.away, currentRho()), o)
     .filter(c => c.edge >= minEdge && c.ev !== null && c.ev !== undefined && c.ev > 0)
     .sort((a, b) => b.edge - a.edge);
   return cands.length ? cands[0] : null;
@@ -360,7 +380,7 @@ function cachedValueFor(ev) {
 const BETS_URL = (typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:")) ? "/api/bets" : null;
 const MOVES_URL = BETS_URL ? "/api/moves" : null;       // mouvements de cotes relevés par le serveur
 const CLOSING_URL = BETS_URL ? "/api/closing" : null;   // dernière cote avant le coup d'envoi (CLV)
-let betsData = { settings: { startBankroll: 1000, defaultStake: 20, minEdge: 0.05, kellyFrac: 0.125 }, bets: [] };
+let betsData = { settings: { startBankroll: 1000, defaultStake: 20, minEdge: 0.05, kellyFrac: 0.125, dcRho: 0 }, bets: [] };
 let recordDraft = null;
 
 function normalizeBetsData(d) {
@@ -371,6 +391,7 @@ function normalizeBetsData(d) {
       defaultStake: num(st.defaultStake) ?? 20,
       minEdge: Math.min(0.5, Math.max(0, num(st.minEdge) ?? 0.05)),
       kellyFrac: Math.min(1, Math.max(0.05, num(st.kellyFrac) ?? 0.125)),
+      dcRho: Math.min(0.5, Math.max(-0.5, num(st.dcRho) ?? 0)),
     },
     bets: (d && Array.isArray(d.bets)) ? d.bets.filter(b => b && typeof b === "object") : [],
   };
@@ -1557,7 +1578,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
     try {
       const lam = lambdasFor(homeA, awayA);
       if (lam) {
-        const model = poissonModel(lam.home, lam.away);
+        const model = poissonModel(lam.home, lam.away, currentRho());
         const fair = impliedProbs([o.home, o.draw, o.away]);
         if (fair[0] !== null) modelEdges.home = model.home - fair[0];
         if (fair[1] !== null) modelEdges.draw = model.draw - fair[1];
@@ -1668,7 +1689,7 @@ function lambdasFor(homeA, awayA, opts = {}) {
 function buildOneModel(ev, homeA, awayA, label, opts) {
   const lam = lambdasFor(homeA, awayA, opts);
   if (!lam) return null;
-  const model = poissonModel(lam.home, lam.away);
+  const model = poissonModel(lam.home, lam.away, currentRho());
   const coverage = Math.min(
     homeA ? (homeA.xgCoverage || 0) / Math.max(1, homeA.n || homeA.rows.length) : 0,
     awayA ? (awayA.xgCoverage || 0) / Math.max(1, awayA.n || awayA.rows.length) : 0
@@ -1789,7 +1810,7 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span></h3>
-    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>blend avec la référence saison en cours (25 %)</b>, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
+    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
     ${verdict}
     ${agreeNote}
     <div class="lambdas">${lambdaChips.join("")}</div>
@@ -2091,7 +2112,7 @@ function modelProbFor(market, sel) {
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
   const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis);
   if (!lam) return null;
-  const m = poissonModel(lam.home, lam.away);
+  const m = poissonModel(lam.home, lam.away, currentRho());
   if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
   if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
@@ -2168,6 +2189,8 @@ function saveSettingsFromUI() {
   if (minEdgePct !== null) betsData.settings.minEdge = Math.min(0.5, Math.max(0, minEdgePct / 100));
   const kellyFrac = num($("#setKellyFrac") && $("#setKellyFrac").value);
   if (kellyFrac) betsData.settings.kellyFrac = kellyFrac;
+  const dcRho = num($("#setDcRho") && $("#setDcRho").value);
+  if (dcRho !== null) betsData.settings.dcRho = Math.min(0.5, Math.max(-0.5, dcRho));
   saveBetsData().then(() => { renderBetsView(); showToast("Réglages enregistrés"); });
 }
 function openBetsView() {
@@ -2325,8 +2348,15 @@ function renderBetsView() {
           <option value="0.25" ${String(betsData.settings.kellyFrac ?? 0.125) === "0.25" ? "selected" : ""}>1/4 — prudent</option>
           <option value="0.5" ${String(betsData.settings.kellyFrac ?? 0.125) === "0.5" ? "selected" : ""}>1/2 — agressif</option>
         </select></label>
+      <label class="modal-field" style="margin-top:6px">Modèle de scores (Dixon-Coles §7.3)
+        <select id="setDcRho" class="num-input">
+          <option value="0" ${Number(betsData.settings.dcRho ?? 0) === 0 ? "selected" : ""}>Poisson pur (défaut)</option>
+          <option value="-0.1" ${Number(betsData.settings.dcRho ?? 0) === -0.1 ? "selected" : ""}>Dixon-Coles ρ = −0.10</option>
+          <option value="-0.2" ${Number(betsData.settings.dcRho ?? 0) === -0.2 ? "selected" : ""}>Dixon-Coles ρ = −0.20</option>
+          <option value="0.1" ${Number(betsData.settings.dcRho ?? 0) === 0.1 ? "selected" : ""}>Dixon-Coles ρ = +0.10</option>
+        </select></label>
     </div>
-    <p class="hint" style="margin-top:0">Le seuil d'écart pilote le verdict « favorable » et le badge Valeur ; la fraction de Kelly pilote la mise par défaut proposée dans la fenêtre d'enregistrement. Ajustez-les selon les diagnostics ci-dessous (pas trop vite : en dessous de ~30 paris modèle réglés, le bruit domine).</p>
+    <p class="hint" style="margin-top:0">Le seuil d'écart pilote le verdict « favorable » et le badge Valeur ; la fraction de Kelly pilote la mise par défaut proposée dans la fenêtre d'enregistrement. Dixon-Coles ajuste les probabilités des petits scores (0-0, 1-0, 0-1, 1-1) : hypothèse à valider par backtesting (§7.4 CdC) — laisser à « Poisson pur » pour ne pas changer le modèle sans mesure. Ajustez selon les diagnostics ci-dessous (pas trop vite : en dessous de ~30 paris modèle réglés, le bruit domine).</p>
     <button class="btn primary" data-save-settings="1">Enregistrer les réglages</button>
   </section>
 
