@@ -987,17 +987,6 @@ function matchCardHTML(ev) {
     if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 5 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
     else if (m30 !== null && m30 <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix">▼ ${m30.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
   }
-  let ubBadge = "";
-  /* Badge Unibet : uniquement en pre-match (cotes Kambi pré-match, comparables
-     aux cotes SofaScore pré-match). Masqué en live et terminé. */
-  if (mv && mv.latestUnibet && mv.latestOdds && !isLive(ev) && !isFinished(ev)) {
-    let bestUb = null;
-    for (const [k, lbl] of [["home", "1"], ["draw", "N"], ["away", "2"]]) {
-      const u = mv.latestUnibet[k], s = mv.latestOdds[k];
-      if (u && s) { const d = (u - 0.08) / s - 1; if (!bestUb || d > bestUb.d) bestUb = { lbl, odd: u, d }; } // décote systématique Unibet de 0,08 déduite
-    }
-    if (bestUb && bestUb.d >= 0.05) ubBadge = `<span class="unibet-alert" title="Écart significatif relevé par le serveur chez Unibet (via Kambi), décote systématique de 0,08 déduite">ALERTE Unibet ${bestUb.lbl} ${bestUb.odd.toFixed(2)} (+${Math.round(bestUb.d * 100)} %)</span> `;
-  }
   let polyBadge = "";
   if (mv && mv.latestPoly && mv.latestOdds && !isFinished(ev)) {
     let bestPoly = null;
@@ -1021,7 +1010,7 @@ function matchCardHTML(ev) {
     <span class="team-row">${logoHTML(ev.homeTeam)}<span class="team-name ${homeWin ? "winner" : ""}">${esc(ev.homeTeam.name)}</span><span data-pos-for="${ev.homeTeam.id}"></span>${scoreHTML(ev, "home")}</span>
     <span class="team-row">${logoHTML(ev.awayTeam)}<span class="team-name ${awayWin ? "winner" : ""}">${esc(ev.awayTeam.name)}</span><span data-pos-for="${ev.awayTeam.id}"></span>${scoreHTML(ev, "away")}</span>
     ${oddsChipsHTML(ev)}
-    <span class="card-note">${polyBadge}${ubBadge}${moveBadge}<span data-value-for="${ev.id}">${cv ? `<span class="value-badge" title="Écart modèle xG vs cote (edge) et espérance de rendement (EV)">Valeur ${esc(cv.short)} ${cv.dec.toFixed(2)} (edge +${Math.round(cv.edge * 100)} %${cv.ev !== null && cv.ev !== undefined ? ` · EV ${cv.ev >= 0 ? "+" : ""}${(cv.ev * 100).toFixed(0)} %` : ""})</span>` : ""}</span><span data-note-for="${ev.id}"></span></span>
+    <span class="card-note">${polyBadge}${moveBadge}<span data-value-for="${ev.id}">${cv ? `<span class="value-badge" title="Écart modèle xG vs cote (edge) et espérance de rendement (EV)">Valeur ${esc(cv.short)} ${cv.dec.toFixed(2)} (edge +${Math.round(cv.edge * 100)} %${cv.ev !== null && cv.ev !== undefined ? ` · EV ${cv.ev >= 0 ? "+" : ""}${(cv.ev * 100).toFixed(0)} %` : ""})</span>` : ""}</span><span data-note-for="${ev.id}"></span></span>
   </button>`;
 }
 
@@ -1847,23 +1836,6 @@ function oddsSectionHTML(ev, homeA, awayA) {
     } catch (_) { /* modèle indisponible */ }
   }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
-  /* Unibet n'est visible QUE si l'écart est significatif (>= 5 %) : alerte rouge clignotante.
-     Sinon, rien n'est affiché — les cotes Unibet restent un relevé backend.
-     L'alerte n'a de sens qu'AVANT le coup d'envoi : les cotes Unibet (Kambi)
-     sont pré-match et ne sont pas comparables aux cotes SofaScore en direct. */
-  const mvU = state.movesByEvent.get(ev.id);
-  const ub = mvU && mvU.latestUnibet;
-  let ubAlertHTML = "";
-  if (ub && !isLive(ev) && !isFinished(ev)) {
-    let bestUb = null;
-    for (const [k, lbl, sofaVal] of [["home", "1", o.home], ["draw", "N", o.draw], ["away", "2", o.away]]) {
-      const u = ub[k];
-      if (u && sofaVal) { const d = (u - 0.08) / sofaVal - 1; if (!bestUb || d > bestUb.d) bestUb = { lbl, odd: u, d }; } // décote systématique de 0,08 déduite
-    }
-    if (bestUb && bestUb.d >= 0.05) {
-      ubAlertHTML = `<div class="unibet-alert-box" role="alert">ALERTE — écart significatif chez Unibet sur le ${bestUb.lbl} : cote ${bestUb.odd.toFixed(2)} (+${Math.round(bestUb.d * 100)} % par rapport à la cote affichée)</div>`;
-    }
-  }
   const big = (key, lbl, val, ch, pr, recAttr, valueClass) => `
     <div class="odd-big${recAttr ? " recordable" : ""}${valueClass ? " " + valueClass : ""}" data-odd-key="${key}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}>
       <div class="lbl">${lbl}</div><div class="val">${val !== null && val !== undefined ? val.toFixed(2) : "—"}</div>
@@ -1872,6 +1844,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
     </div>`;
   const mline = (lbl, val, ch, recAttr) => `<div class="m-line${recAttr ? " recordable" : ""}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}><span>${lbl}</span><span><b>${val !== null && val !== undefined ? val.toFixed(2) : "—"}</b><span class="mv ${ch < 0 ? "down" : ch > 0 ? "up" : ""}">${ch < 0 ? "▼" : ch > 0 ? "▲" : ""}</span></span></div>`;
 
+  const mvU = state.movesByEvent.get(ev.id);
   const poly = mvU && mvU.latestPoly;
   const polyHTML = poly ? `<div class="market-box poly-box"><div class="m-title">Référence marché — Polymarket <span>(probabilités tradées, pas un bookmaker)</span></div><div class="prob-legend" style="font-size:12.5px;margin-top:2px"><span>1 : ${poly.home ? pct(poly.home) : "—"}</span><span>N : ${poly.draw ? pct(poly.draw) : "—"}</span><span>2 : ${poly.away ? pct(poly.away) : "—"}</span></div><div class="prob-note">Cotes justes estimées par le marché : ${[poly.home, poly.draw, poly.away].map(p => p ? (1 / p).toFixed(2) : "—").join(" / ")}</div></div>` : "";
   const probBar = (probs[0] !== null && probs[0] !== undefined)
@@ -1898,7 +1871,6 @@ function oddsSectionHTML(ev, homeA, awayA) {
       ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
       ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
     </div>
-    ${ubAlertHTML}
     ${polyHTML}
     ${probBar}
     <div class="odds-row2">
