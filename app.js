@@ -455,8 +455,19 @@ function computeBetStats(bets) {
     return map;
   };
   const clvBets = settled.filter(b => b.clvPct !== null && b.clvPct !== undefined);
+  /* Duel de modèles (§10 CdC) : Brier moyen de chaque version sur les paris
+     ayant les deux probras enregistrées, et nombre de paris où chacun était
+     plus proche de la réalité. */
+  const duelBets = settled.filter(b => typeof b.brierPoisson === "number" && typeof b.brierDixon === "number");
+  const avgOf = arr => arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : null;
   return {
     settledCount: settled.length, wins, losses: settled.length - wins, pnl, staked,
+    duelCount: duelBets.length,
+    brierPoisson: avgOf(duelBets.map(b => b.brierPoisson)),
+    brierDixon: avgOf(duelBets.map(b => b.brierDixon)),
+    duelDixonWins: duelBets.filter(b => duelVerdict(b) === "dixon").length,
+    duelPoissonWins: duelBets.filter(b => duelVerdict(b) === "poisson").length,
+    duelTies: duelBets.filter(b => duelVerdict(b) === "tie").length,
     clvCount: clvBets.length,
     avgClv: clvBets.length ? clvBets.reduce((a, b) => a + b.clvPct, 0) / clvBets.length : null,
     pctClvPos: clvBets.length ? clvBets.filter(b => b.clvPct > 0).length / clvBets.length : null,
@@ -550,6 +561,11 @@ async function settleOpenBets() {
       }
       bet.status = out.status; bet.pnl = out.pnl;
       bet.finalScore = hs + "–" + as_;
+      /* Duel de modèles (§10 CdC) : score de Brier par pari pour chaque version
+         — (proba prédite − résultat réel)². Plus petit = plus proche de la réalité. */
+      const R = out.status === "win" ? 1 : 0;
+      bet.brierPoisson = typeof bet.probPoisson === "number" ? (bet.probPoisson - R) ** 2 : null;
+      bet.brierDixon = typeof bet.probDixon === "number" ? (bet.probDixon - R) ** 2 : null;
       bet.settledAt = new Date().toISOString();
       changed = true;
     } catch (_) { /* on réessaiera au prochain passage */ }
@@ -2118,6 +2134,26 @@ function modelProbFor(market, sel) {
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
   return null;
 }
+/* Probas des DEUX modèles pour un pari (§10-12 CdC : versionner les modèles
+   pour comparer Poisson vs Dixon-Coles au règlement, sans doubler les paris).
+   probPoisson : rho = 0. probDixon : rho actif, ou −0.1 en arrière-plan si
+   le modèle actif est Poisson pur (rho = 0). Figé à la date d'enregistrement. */
+function dualModelProbsFor(d, market, sel) {
+  if (!d || !d.homeAnalysis || !d.awayAnalysis) return { poisson: null, dixon: null };
+  const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
+  if (!lam) return { poisson: null, dixon: null };
+  const pick = m => {
+    if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
+    if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
+    if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
+    return null;
+  };
+  const rhoDuel = currentRho() || -0.1;
+  return {
+    poisson: pick(poissonModel(lam.home, lam.away, 0)),
+    dixon: pick(poissonModel(lam.home, lam.away, rhoDuel)),
+  };
+}
 function openRecordModal(ds) {
   const d = state.detailData;
   if (!d) return;
@@ -2125,7 +2161,9 @@ function openRecordModal(ds) {
   let prob = num(ds.prob);
   if (prob === null) prob = modelProbFor(ds.market, ds.sel);
   const edge = num(ds.edge);
-  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge };
+  const dual = dualModelProbsFor(d, ds.market, ds.sel);
+  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge,
+    probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson" };
   $("#betModalMatch").textContent = `${ev.homeTeam.name} vs ${ev.awayTeam.name} · ${fmtDate(ev.startTimestamp)} ${fmtTime(ev.startTimestamp)}`;
   $("#betSelLabel").textContent = ds.label || ds.sel;
   const fairP = (prob !== null && edge !== null) ? prob - edge : null;
@@ -2165,6 +2203,8 @@ async function saveRecordedBet() {
     competition: meta.name || "", kickoff: ev.startTimestamp,
     market: recordDraft.market, selection: recordDraft.selection, label: recordDraft.label,
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
+    probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
+    modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? "poisson" : null),
     source: recordDraft.prob !== null ? "model" : "manual",
     status: "open", pnl: null, finalScore: null,
     createdAt: new Date().toISOString(),
@@ -2251,17 +2291,29 @@ function goToBottomTab(tab) {
 function marketLabel(m) {
   return { "1x2": "1X2", over25: "Plus de 2,5 buts", btts: "Les 2 équipes marquent" }[m] || m;
 }
+/* Verdict du duel Poisson vs Dixon-Coles pour un pari réglé (§10 CdC) :
+   compare les scores de Brier (proba prédite − résultat réel)².
+   Le plus petit = modèle le plus proche de la réalité pour ce pari. */
+function duelVerdict(b) {
+  if (typeof b.brierPoisson !== "number" || typeof b.brierDixon !== "number") return null;
+  if (Math.abs(b.brierPoisson - b.brierDixon) < 1e-6) return "tie";
+  return b.brierDixon < b.brierPoisson ? "dixon" : "poisson";
+}
 function betItemHTML(b) {
   const settled = b.status === "win" || b.status === "loss";
   const probTxt = (b.prob !== null && b.prob !== undefined) ? ` · modèle ${pct(b.prob)}` : "";
   const edgeTxt = (b.edge !== null && b.edge !== undefined) ? ` · écart ${b.edge >= 0 ? "+" : ""}${(b.edge * 100).toFixed(1).replace(".", ",")} pts` : "";
   const dateTxt = b.kickoff ? `${fmtDate(b.kickoff)} ${fmtTime(b.kickoff)}` : "";
   const clvTxt = b.closingOdd ? ` · clôture ${fmt2(b.closingOdd)}${(b.clvPct !== null && b.clvPct !== undefined) ? ` · CLV ${b.clvPct >= 0 ? "+" : ""}${b.clvPct.toFixed(1).replace(".", ",")} %` : ""}` : "";
+  const dv = settled ? duelVerdict(b) : null;
+  const duelTxt = dv === "dixon" ? ` · <span class="pnl-pos" title="Score de Brier Dixon plus faible que Poisson pour ce pari">Dixon plus proche</span>`
+    : dv === "poisson" ? ` · <span class="pnl-neg" title="Score de Brier Poisson plus faible que Dixon pour ce pari">Poisson plus proche</span>`
+    : dv === "tie" ? ` · <span class="sub" title="Scores de Brier identiques">modèles à égalité</span>` : "";
   return `<div class="bet-item">
     <div class="bet-main">
       <div class="bet-match">${esc(b.match)}${b.finalScore ? `<span class="bet-score">${esc(b.finalScore)}</span>` : ""}</div>
       <div class="bet-sub">${esc(dateTxt)}${b.competition ? " · " + esc(b.competition) : ""} · ${esc(marketLabel(b.market))}</div>
-      <div class="bet-sel"><b>${esc(b.label)}</b> — cote ${fmt2(b.odd)} · mise ${fmtEUR(b.stake)}${probTxt}${edgeTxt}${clvTxt}</div>
+      <div class="bet-sel"><b>${esc(b.label)}</b> — cote ${fmt2(b.odd)} · mise ${fmtEUR(b.stake)}${probTxt}${edgeTxt}${clvTxt}${duelTxt}</div>
     </div>
     <div class="bet-side">
       ${settled
@@ -2393,6 +2445,11 @@ function renderBetsView() {
       ${stats.clvCount
         ? `<p class="hint" style="margin-top:10px"><b>CLV moyen (indicatif) : <span class="${stats.avgClv >= 0 ? "pnl-pos" : "pnl-neg"}">${stats.avgClv >= 0 ? "+" : ""}${stats.avgClv.toFixed(1).replace(".", ",")} %</span></b> sur ${stats.clvCount} pari(s) — ${pct1(stats.pctClvPos)} ont battu la dernière cote relevée avant le coup d'envoi. Référence : même bookmaker (relevés du serveur toutes les 5 min), donc indicatif — pas la clôture « sharp ».</p>`
         : `<p class="hint" style="margin-top:10px">CLV : le serveur relève les cotes toutes les 5 minutes ; la dernière cote avant chaque coup d'envoi sera comparée à la cote prise (indicatif, même bookmaker).</p>`}
+      ${stats.duelCount > 0 ? `<div class="kpi-row" style="margin-top:10px">
+        <div class="kpi"><div class="k-lbl">Duel Poisson vs Dixon · Brier moyen</div><div class="k-val">P ${stats.brierPoisson.toFixed(3)} / D <span class="${stats.brierDixon <= stats.brierPoisson ? "pnl-pos" : "pnl-neg"}">${stats.brierDixon.toFixed(3)}</span></div></div>
+        <div class="kpi"><div class="k-lbl">Paris où le modèle était plus proche</div><div class="k-val">Poisson ${stats.duelPoissonWins} · Dixon ${stats.duelDixonWins}${stats.duelTies ? ` · égalité ${stats.duelTies}` : ""}</div></div>
+      </div>
+      <p class="hint">Duel de modèles (§10 CdC) sur ${stats.duelCount} pari(s) réglé(s) avec les deux probras enregistrées : score de Brier = (proba − résultat)², plus petit = plus proche de la réalité. Compare les versions pour valider laquelle garder (§7.4 CdC).</p>` : ""}
       ${groupTable("Par probabilité annoncée par le modèle", stats.byProb, k => k)}
       ${groupTable("Par marché", stats.byMarket, marketLabel)}
       ${groupTable("Par écart modèle / cote à la prise du pari", stats.byEdge, k => k)}
