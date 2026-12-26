@@ -307,11 +307,16 @@ function verdictBanner(cands) {
       Impossible de comparer le modèle xG au marché sur ce match pour le moment.
       <span class="v-sub">${sub}</span></div>`;
   }
-  /* Toutes les values détectées au-dessus du seuil, triées par edge décroissant */
-  const values = cands.filter(c => c.edge >= minEdge).sort((a, b) => b.edge - a.edge);
+  /* Values retenues : edge >= seuil ET EV > 0 (rentable en théorie, §8.3-8.4 CdC) */
+  const aboveEdge = cands.filter(c => c.edge >= minEdge);
+  const values = aboveEdge.filter(c => c.ev !== null && c.ev !== undefined && c.ev > 0).sort((a, b) => b.edge - a.edge);
   if (!values.length) {
+    const hasEdgeButNegativeEV = aboveEdge.some(c => c.ev === null || c.ev === undefined || c.ev <= 0);
+    const reason = hasEdgeButNegativeEV
+      ? `Des écarts ≥ ${Math.round(minEdge * 100)} % sont détectés mais l'espérance de rendement (EV) est nulle ou négative : la cote est insuffisante pour rentabiliser l'écart.`
+      : "Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, plus de 2,5 buts, les deux équipes marquent).";
     return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : pas de valeur nette</b><br>
-      Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, plus de 2,5 buts, les deux équipes marquent).
+      ${reason}
       <span class="v-sub">${sub}</span></div>`;
   }
   const blocks = values.map((best, idx) => {
@@ -328,7 +333,7 @@ function verdictBanner(cands) {
       <span class="v-sub">${sub}</span></div>`;
   });
   const header = values.length > 1
-    ? `<div class="verdict neutral" style="margin-bottom:8px"><b class="v-title">${values.length} values détectées selon le modèle</b><br><span class="v-sub">Toutes les opportunités au-dessus du seuil de ${Math.round(minEdge * 100)} % d'écart, triées par edge décroissant.</span></div>`
+    ? `<div class="verdict neutral" style="margin-bottom:8px"><b class="v-title">${values.length} values détectées selon le modèle</b><br><span class="v-sub">Opportunités avec edge ≥ ${Math.round(minEdge * 100)} % et EV > 0, triées par edge décroissant.</span></div>`
     : "";
   return header + blocks.join("");
 }
@@ -341,8 +346,11 @@ function cachedValueFor(ev) {
   if (!ha || !aa || !o) return null;
   const lam = lambdasFor(ha, aa);
   if (!lam) return null;
-  const best = bestCandidate(modelCandidates(ev, poissonModel(lam.home, lam.away), o));
-  return best && best.edge >= ((betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05) ? best : null;
+  const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
+  const cands = modelCandidates(ev, poissonModel(lam.home, lam.away), o)
+    .filter(c => c.edge >= minEdge && c.ev !== null && c.ev !== undefined && c.ev > 0)
+    .sort((a, b) => b.edge - a.edge);
+  return cands.length ? cands[0] : null;
 }
 
 /* ================= Mes paris & bankroll (mémoire durable) =================
