@@ -1,7 +1,10 @@
-/* DD1 Foot Analyse — Service Worker PWA v3
-   Stratégie : réseau d'abord pour les données, cache applicatif en secours.
-   Optimisé pour une installation PWA fluide sur Android. */
-const CACHE = "dd1-pwa-v3";
+/* DD1 Foot Analyse — Service Worker PWA v4
+   Stratégie : récupération RÉSEAU FORCÉE (cache: reload) pour les fichiers
+   applicatifs afin de toujours servir le code à jour, quel que soit le cache
+   HTTP du navigateur. Cache Storage en secours uniquement hors-ligne.
+   Les appels API ne sont jamais cachés (temps réel). */
+const CACHE = "dd1-pwa-v4";
+const APP_FILES = new Set(["index.html", "app.js", "style.css", "manifest.webmanifest", "sw.js"]);
 const ASSETS = [
   "./",
   "index.html",
@@ -34,16 +37,19 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
 
-  // Ne jamais cacher les appels API (cotes, paris = temps réel)
-  if (e.request.method !== "GET" || url.pathname.includes("/api/")) {
+  // Ne jamais cacher les appels API (cotes, paris = temps réel) ni le cross-origin
+  if (e.request.method !== "GET" || url.pathname.includes("/api/") || url.origin !== location.origin) {
     return;
   }
 
-  // Stratégie : réseau d'abord, cache en secours
+  // Fichiers applicatifs : forcer le réseau (ignore le cache HTTP du navigateur)
+  // pour garantir que le code à jour est toujours servi.
+  const isAppFile = url.pathname === "/" || APP_FILES.has(url.pathname.slice(1));
+
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: isAppFile ? "reload" : "default" })
       .then(resp => {
-        if (resp.ok && url.origin === location.origin) {
+        if (resp.ok) {
           const copy = resp.clone();
           caches.open(CACHE).then(c => c.put(e.request, copy));
         }

@@ -2843,7 +2843,12 @@ async function clearOddsApiKey() {
 /* ================= Événements globaux ================= */
 function init() {
   if ("serviceWorker" in navigator && (location.protocol === "http:" || location.protocol === "https:")) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    /* Enregistrement du SW avec updateViaCache: none + reg.update() forcé à
+       chaque chargement : le navigateur re-vérifie sw.js à chaque visite et
+       met à jour le cache applicatif, pour toujours servir le code à jour. */
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
   $("#backBtn").addEventListener("click", () => { closeDetail(); renderList(); });
   $("#logoBtn").addEventListener("click", openBetsView);
