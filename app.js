@@ -148,6 +148,11 @@ const inflight = new Map();
    sert le cache même expiré. Un succès réinitialise le backoff. */
 const backoffUntil = new Map();   // key -> timestamp ms
 const backoffCount = new Map();   // key -> nombre d'échecs consécutifs
+/* Clés servies depuis un cache PÉRIMÉ (mode hors-ligne/backoff). Sert à ne
+   pas afficher de données dynamiques obsolètes (ex: minutes de match en
+   direct) quand la source est inaccessible — on affiche « LIVE » sans minute
+   plutôt qu'un temps faux. */
+const staleKeys = new Set();
 let running = 0; const queue = [];
 function schedule(fn) {
   return new Promise((resolve, reject) => {
@@ -163,7 +168,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
     const boUntil = backoffUntil.get(key) || 0;
     if (boUntil > Date.now()) {
       const hit = cacheGet(key, 0); // sert le cache même expiré pendant le backoff
-      if (hit !== null) return hit;
+      if (hit !== null) { staleKeys.add(key); return hit; }
       const err = new Error("HTTP 403 (backoff actif)");
       err.code = "backoff";
       throw err;
@@ -171,7 +176,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
   }
   if (!bypass && ttl > 0) {
     const hit = cacheGet(key, ttl);
-    if (hit !== null) return hit;
+    if (hit !== null) { staleKeys.delete(key); return hit; }
   }
   if (!bypass && inflight.has(key)) return inflight.get(key);
   const doFetch = async () => {
@@ -189,6 +194,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
+      staleKeys.delete(key);                              // données fraîches
       if (ttl > 0 && !bypass) cacheSet(key, data);
       return data;
     } catch (err) {
@@ -198,7 +204,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
          propagent l'erreur pour informer l'utilisateur. */
       if (!bypass) {
         const stale = cacheGet(key, 0);
-        if (stale !== null) return stale;
+        if (stale !== null) { staleKeys.add(key); return stale; }
       }
       throw err;
     } finally {
@@ -939,9 +945,20 @@ function isLive(ev) { return statusOf(ev) === "inprogress"; }
 function isFinished(ev) { return statusOf(ev) === "finished"; }
 function liveLabel(ev) {
   if (!isLive(ev)) return null;
+  /* Fraîcheur (§demande utilisateur) : ne pas afficher de minutes si les données
+     de l'événement sont servies depuis un cache périmé (mode hors-ligne) — les
+     minutes seraient fausses. On affiche « LIVE » sans minute dans ce cas. */
+  if (staleKeys.has(`${API}/event/${ev.id}`)) return "LIVE";
   const st = ev.status || {};
   if (st.description) return st.description;
   if (typeof st.minute === "number") return st.minute + "'";
+  /* Repli : calculer le temps depuis currentPeriod/currentPeriodSec si
+     description/minute sont absents (ex: 2e mi-temps à 67' = 45 + 22'). */
+  if (typeof st.currentPeriodSec === "number" && typeof st.currentPeriod === "number") {
+    const base = [0, 0, 45, 90][st.currentPeriod] || 0;
+    const min = base + Math.floor(st.currentPeriodSec / 60);
+    if (min > 0) return min + "'";
+  }
   return "LIVE";
 }
 
@@ -1740,7 +1757,7 @@ function heroHTML(ev, positions) {
       ${esc(ev.venue ? ev.venue.name + (ev.venue.city ? ", " + ev.venue.city.name : "") : "")}
       ${ev.referee ? `<br>Arbitre : <b style="color:#38bdf8">${esc(ev.referee.name)}</b>` : ""}
     </div>
-    ${cd ? `<span class="countdown" data-countdown="${ev.startTimestamp}">Coup d'envoi ${esc(cd)}</span>` : live ? `<span class="countdown live" data-live-clock>MATCH EN DIRECT</span>` : ""}
+    ${cd ? `<span class="countdown" data-countdown="${ev.startTimestamp}">Coup d'envoi ${esc(cd)}</span>` : ""}
   </div>`;
 }
 
