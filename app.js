@@ -49,6 +49,7 @@ const state = {
   booksByEvent: new Map(),     // id -> multi-books The Odds API
   formByTeam: new Map(),       // teamId -> "VVNDV" (5 derniers, mémoire)
   xgByTeam: new Map(),         // teamId -> analyse complète (mémoire)
+  xgAllByTeam: new Map(),      // teamId -> rows complètes (~30 matchs) pour la référence saison (§5 CdC)
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   dayOffset: 0,
@@ -959,55 +960,71 @@ function statsPeriod(data) {
   return map;
 }
 
+/* Année de début de la saison européenne (août → juillet következő). Ex: mars 2026 → saison 2025. */
+function seasonStartYear(ts) {
+  const d = new Date(ts * 1000);
+  const m = d.getUTCMonth();
+  const y = d.getUTCFullYear();
+  return m >= 6 ? y : y - 1;
+}
+
 async function analyzeTeamLast5(teamId, count) {
   const n = count ?? state.xgCount;
   const cacheKey = teamId + "_" + n;
   if (state.xgByTeam.has(cacheKey)) return state.xgByTeam.get(cacheKey);
   const data = await fetchJSON(`${API}/team/${teamId}/events/last/0`, { ttl: TTL.teamLast });
-  const finished = (data.events || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, n); // l'API renvoie les 30 derniers par ordre croissant : on inverse avant de prendre les plus récents
-  const rows = [];
-  await Promise.all(finished.map(async ev => {
-    const isHome = ev.homeTeam.id === teamId;
-    const side = isHome ? "home" : "away", other = isHome ? "away" : "home";
-    const gf = isHome ? ev.homeScore.current : ev.awayScore.current;
-    const ga = isHome ? ev.awayScore.current : ev.homeScore.current;
-    let st = null;
-    try {
-      const sdata = await fetchJSON(`${API}/event/${ev.id}/statistics`, { ttl: TTL.stats });
-      st = statsPeriod(sdata);
-    } catch (_) { st = null; }
-    const get = k => (st && st[k] ? st[k][side] : null);
-    const getA = k => (st && st[k] ? st[k][other] : null);
-    rows.push({
-      eventId: ev.id,
-      date: ev.startTimestamp,
-      comp: (ev.uniqueTournament && ev.uniqueTournament.name) || (ev.tournament && ev.tournament.name) || "",
-      opp: isHome ? ev.awayTeam.name : ev.homeTeam.name,
-      oppShort: (isHome ? ev.awayTeam.shortName : ev.homeTeam.shortName) || "",
-      oppId: isHome ? ev.awayTeam.id : ev.homeTeam.id,
-      oppTid: (ev.uniqueTournament && ev.uniqueTournament.id) || null,
-      venue: isHome ? "D" : "E",
-      gf, ga,
-      form: gf > ga ? "V" : gf === ga ? "N" : "D",
-      xgf: get("expectedGoals"), xga: getA("expectedGoals"),
-      xgotFor: get("expectedGoalsOnTarget"), xgotAgainst: getA("expectedGoalsOnTarget"),
-      bigCreated: get("bigChanceCreated"), bigCreatedAgainst: getA("bigChanceCreated"),
-      bigMissed: get("bigChanceMissed"),
-      shots: get("totalShotsOnGoal"), shotsAgainst: getA("totalShotsOnGoal"),
-      onTarget: get("shotsOnGoal"), onTargetAgainst: getA("shotsOnGoal"),
-      boxTouches: get("touchesInOppBox"), boxTouchesAgainst: getA("touchesInOppBox"),
-      possession: get("ballPossession"),
-      woodwork: get("hitWoodwork"),
-      errorsLeadShot: get("errorsLeadToShot"),
-      hasStats: !!st,
-    });
-  }));
-  rows.sort((a, b) => b.date - a.date); // plus récent d'abord
+  const allFinished = (data.events || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp); // l'API renvoie les ~30 derniers par ordre croissant : on inverse avant de prendre les plus récents
+  const finished = allFinished.slice(0, n);
+  /* Rows complètes (jusqu'à ~30 matchs) mises en cache par équipe pour réutiliser
+     entre les fenêtres 5/10/20 et pour la référence saison en cours (§5 CdC). */
+  if (!state.xgAllByTeam.has(teamId)) {
+    const allRows = [];
+    await Promise.all(allFinished.map(async ev => {
+      const isHome = ev.homeTeam.id === teamId;
+      const side = isHome ? "home" : "away", other = isHome ? "away" : "home";
+      const gf = isHome ? ev.homeScore.current : ev.awayScore.current;
+      const ga = isHome ? ev.awayScore.current : ev.homeScore.current;
+      let st = null;
+      try {
+        const sdata = await fetchJSON(`${API}/event/${ev.id}/statistics`, { ttl: TTL.stats });
+        st = statsPeriod(sdata);
+      } catch (_) { st = null; }
+      const get = k => (st && st[k] ? st[k][side] : null);
+      const getA = k => (st && st[k] ? st[k][other] : null);
+      allRows.push({
+        eventId: ev.id,
+        date: ev.startTimestamp,
+        comp: (ev.uniqueTournament && ev.uniqueTournament.name) || (ev.tournament && ev.tournament.name) || "",
+        opp: isHome ? ev.awayTeam.name : ev.homeTeam.name,
+        oppShort: (isHome ? ev.awayTeam.shortName : ev.homeTeam.shortName) || "",
+        oppId: isHome ? ev.awayTeam.id : ev.homeTeam.id,
+        oppTid: (ev.uniqueTournament && ev.uniqueTournament.id) || null,
+        venue: isHome ? "D" : "E",
+        gf, ga,
+        form: gf > ga ? "V" : gf === ga ? "N" : "D",
+        xgf: get("expectedGoals"), xga: getA("expectedGoals"),
+        xgotFor: get("expectedGoalsOnTarget"), xgotAgainst: getA("expectedGoalsOnTarget"),
+        bigCreated: get("bigChanceCreated"), bigCreatedAgainst: getA("bigChanceCreated"),
+        bigMissed: get("bigChanceMissed"),
+        shots: get("totalShotsOnGoal"), shotsAgainst: getA("totalShotsOnGoal"),
+        onTarget: get("shotsOnGoal"), onTargetAgainst: getA("shotsOnGoal"),
+        boxTouches: get("touchesInOppBox"), boxTouchesAgainst: getA("touchesInOppBox"),
+        possession: get("ballPossession"),
+        woodwork: get("hitWoodwork"),
+        errorsLeadShot: get("errorsLeadToShot"),
+        hasStats: !!st,
+      });
+    }));
+    allRows.sort((a, b) => b.date - a.date); // plus récent d'abord
+    state.xgAllByTeam.set(teamId, allRows);
+  }
+  const allRows = state.xgAllByTeam.get(teamId) || [];
+  const rows = allRows.slice(0, n);
 
   /* Force adverse : position au classement de l'adversaire, convertie en facteur
      autour de 1.0 (1.5 = adversaire très fort, 0.5 = adversaire faible).
      Sert à contextualiser les stats récentes selon la qualité des adversaires (§5 CdC). */
-  await Promise.all(rows.map(async r => {
+  await Promise.all(allRows.map(async r => {
     r.oppStrength = null;
     if (!r.oppId || !r.oppTid) return;
     try {
@@ -1041,9 +1058,31 @@ async function analyzeTeamLast5(teamId, count) {
     const sw = pairs.reduce((s, p) => s + p.w, 0);
     return pairs.reduce((s, p) => s + p.v * p.w, 0) / sw;
   };
+  /* Référence saison en cours (§5 CdC) : moyennes sur les matchs de la saison
+     en cours parmi ceux récupérés (jusqu'à ~30). La pondération saisonnière
+     est une hypothèse de départ à valider par backtesting (§5 CdC). */
+  const refSeason = seasonStartYear(Math.floor(Date.now() / 1000));
+  const seasonRows = allRows.filter(r => seasonStartYear(r.date) === refSeason);
+  const seasonAvg = key => {
+    const vals = seasonRows.map(r => r[key]).filter(v => v !== null && v !== undefined);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+  const seasonWeightedAvg = key => {
+    const pairs = seasonRows.map((r, i) => {
+      const timeW = Math.pow(0.92, i); // décroissance plus douce sur la saison
+      const oppW = r.oppStrength != null ? r.oppStrength : 1.0;
+      return { v: r[key], w: timeW * oppW };
+    }).filter(p => p.v !== null && p.v !== undefined);
+    if (!pairs.length) return null;
+    const sw = pairs.reduce((s, p) => s + p.w, 0);
+    return pairs.reduce((s, p) => s + p.v * p.w, 0) / sw;
+  };
   const analysis = {
     rows,
     n: rows.length,
+    seasonN: seasonRows.length,
+    seasonAvgXgf: seasonAvg("xgf"), seasonAvgXga: seasonAvg("xga"),
+    seasonWAvgXgf: seasonWeightedAvg("xgf"), seasonWAvgXga: seasonWeightedAvg("xga"),
     avgXgf: avg("xgf"), avgXga: avg("xga"),
     wAvgXgf: weightedAvg("xgf"), wAvgXga: weightedAvg("xga"),
     avgXgotFor: avg("xgotFor"), avgXgotAgainst: avg("xgotAgainst"),
@@ -1599,20 +1638,31 @@ function oddsSectionHTML(ev, homeA, awayA) {
 
 function lambdasFor(homeA, awayA, opts = {}) {
   /* opts.useWeighted : moyennes pondérées (récent > ancien)
-     opts.homeAdv : multiplicateur d'avantage domicile (défaut 1.08 ≈ +8 %) */
+     opts.homeAdv : multiplicateur d'avantage domicile (défaut 1.08 ≈ +8 %)
+     opts.seasonWeight : poids de la référence saison en cours dans le blend
+       (défaut 0.25 quand useWeighted ; hypothèse §5 CdC à valider par backtesting).
+       Mis à 0 pour désactiver le blend saisonnier. */
   if (!homeA || !awayA) return null;
   const useW = !!opts.useWeighted;
-  const hAtt = useW && homeA.wAvgXgf != null ? homeA.wAvgXgf : homeA.avgXgf;
-  const hDef = useW && homeA.wAvgXga != null ? homeA.wAvgXga : homeA.avgXga;
-  const aAtt = useW && awayA.wAvgXgf != null ? awayA.wAvgXgf : awayA.avgXgf;
-  const aDef = useW && awayA.wAvgXga != null ? awayA.wAvgXga : awayA.avgXga;
+  let hAtt = useW && homeA.wAvgXgf != null ? homeA.wAvgXgf : homeA.avgXgf;
+  let hDef = useW && homeA.wAvgXga != null ? homeA.wAvgXga : homeA.avgXga;
+  let aAtt = useW && awayA.wAvgXgf != null ? awayA.wAvgXgf : awayA.avgXgf;
+  let aDef = useW && awayA.wAvgXga != null ? awayA.wAvgXga : awayA.avgXga;
+  const seasonWeight = useW ? (opts.seasonWeight != null ? opts.seasonWeight : 0.25) : 0;
+  if (seasonWeight > 0) {
+    /* Blend avec la moyenne pondérée saison en cours, si disponible */
+    if (homeA.seasonWAvgXgf != null) hAtt = (1 - seasonWeight) * hAtt + seasonWeight * homeA.seasonWAvgXgf;
+    if (homeA.seasonWAvgXga != null) hDef = (1 - seasonWeight) * hDef + seasonWeight * homeA.seasonWAvgXga;
+    if (awayA.seasonWAvgXgf != null) aAtt = (1 - seasonWeight) * aAtt + seasonWeight * awayA.seasonWAvgXgf;
+    if (awayA.seasonWAvgXga != null) aDef = (1 - seasonWeight) * aDef + seasonWeight * awayA.seasonWAvgXga;
+  }
   if (hAtt == null || hDef == null || aAtt == null || aDef == null) return null;
   const clamp = v => Math.min(3.6, Math.max(0.15, v));
   const homeAdv = opts.homeAdv != null ? opts.homeAdv : 1.08;
   /* Blend attack/defense + léger avantage domicile pour l'équipe à domicile */
   const home = clamp(((hAtt + aDef) / 2) * homeAdv);
   const away = clamp(((aAtt + hDef) / 2) / Math.sqrt(homeAdv));
-  return { home, away, usedWeighted: useW, homeAdv };
+  return { home, away, usedWeighted: useW, homeAdv, seasonWeight };
 }
 
 function buildOneModel(ev, homeA, awayA, label, opts) {
@@ -1732,14 +1782,14 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
   const sub = hasMulti
-    ? `Poisson · comparaison ${winLabels} matchs (pondéré temps + adversaire, avantage domicile)`
-    : `Poisson · basé sur les ${primary.label} (pondéré temps + adversaire)`;
+    ? `Poisson · comparaison ${winLabels} matchs (pondéré temps + adversaire + saison, avantage domicile)`
+    : `Poisson · basé sur les ${primary.label} (pondéré temps + adversaire + saison)`;
 
   const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
 
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span></h3>
-    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % signale une valeur potentielle — à confirmer avec votre analyse.</p>
+    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>blend avec la référence saison en cours (25 %)</b>, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
     ${verdict}
     ${agreeNote}
     <div class="lambdas">${lambdaChips.join("")}</div>
@@ -1833,16 +1883,19 @@ function xgSectionHTML(ev, homeA, awayA) {
   const d = state.detailData || {};
   const h10 = d.homeAnalysis10, a10 = d.awayAnalysis10;
   const h20 = d.homeAnalysis20, a20 = d.awayAnalysis20;
+  const hSeason = homeA && homeA.seasonN > 0 ? homeA : null, aSeason = awayA && awayA.seasonN > 0 ? awayA : null;
   const dualNote = (h10 && a10 && h10.avgXgf != null && a10.avgXgf != null && homeA && awayA)
     ? `<div class="kpi-row" style="margin-bottom:10px">
         <div class="kpi"><div class="k-lbl">xG créés · 5 matchs</div><div class="k-val">${fmt2(homeA.avgXgf)} / ${fmt2(awayA.avgXgf)}</div></div>
         <div class="kpi"><div class="k-lbl">xG créés · 10 matchs</div><div class="k-val">${fmt2(h10.avgXgf)} / ${fmt2(a10.avgXgf)}</div></div>
         ${h20 && a20 && h20.avgXgf != null && a20.avgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · 20 matchs</div><div class="k-val">${fmt2(h20.avgXgf)} / ${fmt2(a20.avgXgf)}</div></div>` : ""}
+        ${hSeason && aSeason && hSeason.seasonAvgXgf != null && aSeason.seasonAvgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · saison (${hSeason.seasonN}/${aSeason.seasonN} matchs)</div><div class="k-val">${fmt2(hSeason.seasonAvgXgf)} / ${fmt2(aSeason.seasonAvgXgf)}</div></div>` : ""}
         <div class="kpi"><div class="k-lbl">xG encaissés · 5</div><div class="k-val">${fmt2(homeA.avgXga)} / ${fmt2(awayA.avgXga)}</div></div>
         <div class="kpi"><div class="k-lbl">xG encaissés · 10</div><div class="k-val">${fmt2(h10.avgXga)} / ${fmt2(a10.avgXga)}</div></div>
         ${h20 && a20 && h20.avgXga != null && a20.avgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · 20</div><div class="k-val">${fmt2(h20.avgXga)} / ${fmt2(a20.avgXga)}</div></div>` : ""}
+        ${hSeason && aSeason && hSeason.seasonAvgXga != null && aSeason.seasonAvgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · saison</div><div class="k-val">${fmt2(hSeason.seasonAvgXga)} / ${fmt2(aSeason.seasonAvgXga)}</div></div>` : ""}
       </div>
-      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10 et 20 matchs servent au modèle de comparaison.</p>`
+      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10, 20 matchs et saison en cours servent au modèle de comparaison (référence saisonnière blendée à 25 % dans les lambdas, hypothèse §5 CdC à valider par backtesting).</p>`
     : "";
   const coverageNote = both && homeA.xgCoverage + awayA.xgCoverage === 0
     ? `<div class="err">Les xG ne sont pas publiés pour les derniers matchs de ces équipes (couverture statistique limitée). Les moyennes ci-dessous reposent uniquement sur les buts marqués/encaissés.</div>`
