@@ -758,6 +758,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_odds_books()
         elif path == "/api/odds-quota":
             self.handle_odds_quota()
+        elif path == "/api/storage":
+            self.handle_storage_get()
         elif path == "/api/odds-config":
             self.handle_odds_config_get()
         elif self.path.startswith("/api/"):
@@ -922,6 +924,35 @@ class Handler(SimpleHTTPRequestHandler):
             "cacheTtlSec": cfg.get("cacheTtlSec") or 600,
         }
         self._send(200, "application/json", json.dumps(body).encode("utf-8"))
+
+    def handle_storage_get(self):
+        """GET /api/storage — tailles (octets) et compteurs des fichiers de
+        données collectées (paris, prédictions auto, relevés de cotes)."""
+        def finfo(path, count):
+            try:
+                size = path.stat().st_size
+            except Exception:
+                size = 0
+            return {"bytes": size, "count": count}
+        bets_count = preds_count = 0
+        try:
+            b = json.loads(BETS_FILE.read_text(encoding="utf-8"))
+            if isinstance(b, dict) and isinstance(b.get("bets"), list):
+                bets_count = len(b["bets"])
+        except Exception:
+            pass
+        try:
+            p = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+            if isinstance(p, dict) and isinstance(p.get("predictions"), list):
+                preds_count = len(p["predictions"])
+        except Exception:
+            pass
+        payload = {
+            "bets": finfo(BETS_FILE, bets_count),
+            "predictions": finfo(PREDICTIONS_FILE, preds_count),
+            "snapshots": finfo(SNAPSHOT_FILE, len(read_snapshots())),
+        }
+        self._send(200, "application/json", json.dumps(payload).encode("utf-8"))
 
     def handle_odds_config_get(self):
         """GET /api/odds-config — retourne la config Odds API (clé masquée)."""
