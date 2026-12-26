@@ -52,6 +52,7 @@ const state = {
   xgAllByTeam: new Map(),      // teamId -> rows complètes (~30 matchs) pour la référence saison (§5 CdC)
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
+  storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   dayOffset: 0,
   leagueFilter: "all",
   search: "",
@@ -2489,6 +2490,7 @@ function openBetsView() {
   renderBetsView();
   updateBottomBar();
   settleOpenBets().then(() => { renderBetsView(); updateBottomBar(); }).catch(() => {});
+  loadStorageInfo().then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
 }
 function closeBetsView() {
   stopDetailTimers();
@@ -2720,6 +2722,7 @@ function renderBetsView() {
 
   <section class="section" id="betsHistorySection">
     <h3>Historique <span class="sub">${settledAsc.length} pari(s) réglé(s) · ${stats.wins} gagné(s) / ${stats.losses} perdu(s)</span></h3>
+    ${storageInfoHTML()}
     ${bets.length ? `<p style="margin:2px 0 10px"><a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter tous les paris (CSV pour tableur)</a></p>` : ""}
     ${settledAsc.length ? [...settledAsc].reverse().map(betItemHTML).join("") : `<p class="hint">Aucun pari réglé pour le moment — les résultats apparaîtront ici automatiquement après les matchs.</p>`}
   </section>`;
@@ -2729,6 +2732,28 @@ function renderBetsView() {
 /* ================= Config The Odds API (clé côté serveur) ================= */
 const ODDS_CONFIG_URL = BETS_URL ? "/api/odds-config" : null;
 const ODDS_QUOTA_URL = BETS_URL ? "/api/odds-quota" : null;
+const STORAGE_URL = BETS_URL ? "/api/storage" : null;
+
+async function loadStorageInfo() {
+  if (!STORAGE_URL) return;
+  try {
+    const r = await fetch(STORAGE_URL, { cache: "no-store" });
+    if (r.ok) state.storageInfo = await r.json();
+  } catch (_) { /* silencieux */ }
+}
+
+/* Ligne sobre avant le bouton d'export : taille et nombre d'entrées de chaque
+   fichier de données collecté (paris, prédictions auto, relevés de cotes). */
+function storageInfoHTML() {
+  const s = state.storageInfo;
+  if (!s) return "";
+  const fmtSize = b => b >= 1048576 ? (b / 1048576).toFixed(1).replace(".", ",") + " Mo" : Math.max(1, Math.round(b / 1024)) + " Ko";
+  const parts = [];
+  if (s.bets) parts.push(`paris ${s.bets.count} (${fmtSize(s.bets.bytes)})`);
+  if (s.predictions) parts.push(`prédictions ${s.predictions.count} matchs (${fmtSize(s.predictions.bytes)})`);
+  if (s.snapshots) parts.push(`cotes ${s.snapshots.count} relevés (${fmtSize(s.snapshots.bytes)})`);
+  return parts.length ? `<p class="hint" style="margin:2px 0 6px">Fichiers collectés : ${parts.join(" · ")}</p>` : "";
+}
 
 async function loadOddsConfigIntoUI() {
   if (!ODDS_CONFIG_URL) return;
@@ -2887,6 +2912,7 @@ function init() {
   renderList();
   loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); }).catch(() => {});
   loadPredictions().then(() => settlePredictions()).catch(() => {});
+  loadStorageInfo().catch(() => {});
   loadAllFixtures().catch(() => {
     state.fixturesState = "error";
     setStatus("Aucune donnée reçue de la source (SofaScore). Vérifiez votre connexion internet, puis touchez « Actualiser ».", true);
