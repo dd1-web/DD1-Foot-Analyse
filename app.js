@@ -988,7 +988,9 @@ function matchCardHTML(ev) {
     else if (m30 !== null && m30 <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix">▼ ${m30.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
   }
   let ubBadge = "";
-  if (mv && mv.latestUnibet && mv.latestOdds && !isFinished(ev)) {
+  /* Badge Unibet : uniquement en pre-match (cotes Kambi pré-match, comparables
+     aux cotes SofaScore pré-match). Masqué en live et terminé. */
+  if (mv && mv.latestUnibet && mv.latestOdds && !isLive(ev) && !isFinished(ev)) {
     let bestUb = null;
     for (const [k, lbl] of [["home", "1"], ["draw", "N"], ["away", "2"]]) {
       const u = mv.latestUnibet[k], s = mv.latestOdds[k];
@@ -1846,11 +1848,13 @@ function oddsSectionHTML(ev, homeA, awayA) {
   }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   /* Unibet n'est visible QUE si l'écart est significatif (>= 5 %) : alerte rouge clignotante.
-     Sinon, rien n'est affiché — les cotes Unibet restent un relevé backend. */
+     Sinon, rien n'est affiché — les cotes Unibet restent un relevé backend.
+     L'alerte n'a de sens qu'AVANT le coup d'envoi : les cotes Unibet (Kambi)
+     sont pré-match et ne sont pas comparables aux cotes SofaScore en direct. */
   const mvU = state.movesByEvent.get(ev.id);
   const ub = mvU && mvU.latestUnibet;
   let ubAlertHTML = "";
-  if (ub) {
+  if (ub && !isLive(ev) && !isFinished(ev)) {
     let bestUb = null;
     for (const [k, lbl, sofaVal] of [["home", "1", o.home], ["draw", "N", o.draw], ["away", "2", o.away]]) {
       const u = ub[k];
@@ -1881,7 +1885,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
 
   return `<section class="section" data-odds-box>
     <h3>Cotes en temps réel ${stamp}</h3>
-    <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 30 s si « Cotes live » activé.</p>
+    <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 10 min si « Cotes live » activé.</p>
     <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
       <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
         <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
