@@ -419,6 +419,141 @@ async function saveBetsData() {
   updateBetsBadge();
   updateBottomBar();
 }
+
+/* ================= Prédictions automatiques (§13.4, §16 CdC) =================
+   Une entrée par fiche de match consultée, avec les probras de chaque
+   configuration du modèle. Permet de mesurer la calibration et l'ablation sur
+   TOUTES les prédictions, pas seulement les paris joués — accélère drastique-
+   ment la collecte de données (§10 CdC). Stockage : predictions.json via le
+   serveur + miroir localStorage. ~1 Ko par match consulté. */
+const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
+let predictionsData = { predictions: [] };
+const PRED_ISSUES = ["home", "draw", "away", "over25", "btts"];
+const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
+
+function normalizePredictionsData(d) {
+  return { predictions: (d && Array.isArray(d.predictions)) ? d.predictions.filter(p => p && typeof p === "object") : [] };
+}
+async function loadPredictions() {
+  if (PREDICTIONS_URL) {
+    try {
+      const r = await fetch(PREDICTIONS_URL, { cache: "no-store" });
+      if (r.ok) {
+        predictionsData = normalizePredictionsData(await r.json());
+        safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+        return predictionsData;
+      }
+    } catch (_) { /* repli localStorage ci-dessous */ }
+  }
+  const ls = safeLSGet("dd1_predictions_v1");
+  if (ls) { try { predictionsData = normalizePredictionsData(JSON.parse(ls)); } catch (_) {} }
+  return predictionsData;
+}
+async function savePredictions() {
+  safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+  if (PREDICTIONS_URL) {
+    try { await fetch(PREDICTIONS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(predictionsData) }); } catch (_) {}
+  }
+}
+
+/* Probras des 5 issues (home/draw/away/over25/btts) pour chaque configuration
+   du modèle, à partir des analyses en cache du détail du match. */
+function predictionProbsFor(d) {
+  if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
+  const pickAll = m => ({ home: m.home, draw: m.draw, away: m.away, over25: m.over25, btts: m.btts });
+  const rhoActif = currentRho();
+  const rhoDuel = rhoActif || -0.1;
+  const lamFull = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
+  if (!lamFull) return null;
+  const lamNoSeason = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true, seasonWeight: 0 });
+  const lamSimple = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: false });
+  return {
+    full: pickAll(poissonModel(lamFull.home, lamFull.away, rhoActif)),
+    poisson: pickAll(poissonModel(lamFull.home, lamFull.away, 0)),
+    dixon: pickAll(poissonModel(lamFull.home, lamFull.away, rhoDuel)),
+    sansSaison: lamNoSeason ? pickAll(poissonModel(lamNoSeason.home, lamNoSeason.away, rhoActif)) : null,
+    sansPondération: lamSimple ? pickAll(poissonModel(lamSimple.home, lamSimple.away, rhoActif)) : null,
+  };
+}
+
+/* Enregistre automatiquement la prédiction d'un match dont la fiche est
+   consultée (loadDetail), si pas déjà enregistré. Fire-and-forget. */
+async function recordPredictionForEvent(d) {
+  try {
+    if (!d || !d.ev || !d.homeAnalysis || !d.awayAnalysis) return;
+    const ev = d.ev;
+    if (predictionsData.predictions.some(p => String(p.eventId) === String(ev.id))) return;
+    const probs = predictionProbsFor(d);
+    if (!probs) return;
+    predictionsData.predictions.push({
+      eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: new Date().toISOString(),
+      home: ev.homeTeam.name, away: ev.awayTeam.name,
+      probs, settled: false,
+    });
+    await savePredictions();
+  } catch (_) { /* silencieux */ }
+}
+
+/* Régule les prédictions dont le match est terminé : résultat réel par issue
+   et score de Brier par configuration (§10 CdC). */
+async function settlePredictions() {
+  let changed = false;
+  for (const p of predictionsData.predictions.filter(x => !x.settled)) {
+    try {
+      const data = await fetchJSON(`${API}/event/${p.eventId}`, { ttl: 0, bypass: true });
+      const ev = data && data.event;
+      if (!ev || !ev.status || ev.status.type !== "finished") continue;
+      const hs = ev.homeScore && ev.homeScore.current, as_ = ev.awayScore && ev.awayScore.current;
+      if (typeof hs !== "number" || typeof as_ !== "number") continue;
+      const results = {
+        home: hs > as_ ? 1 : 0, draw: hs === as_ ? 1 : 0, away: hs < as_ ? 1 : 0,
+        over25: (hs + as_) > 2.5 ? 1 : 0, btts: (hs > 0 && as_ > 0) ? 1 : 0,
+      };
+      p.settled = true; p.finalScore = hs + "–" + as_; p.results = results;
+      p.brier = {};
+      for (const cfg of PRED_CONFIGS) {
+        const probs = p.probs && p.probs[cfg];
+        if (!probs) continue;
+        p.brier[cfg] = {};
+        for (const issue of PRED_ISSUES) {
+          if (typeof probs[issue] === "number") p.brier[cfg][issue] = (probs[issue] - results[issue]) ** 2;
+        }
+      }
+      changed = true;
+    } catch (_) { /* on réessaiera au prochain passage */ }
+  }
+  if (changed) await savePredictions();
+}
+
+/* Stats de calibration + ablation sur TOUTES les prédictions réglées (§7.5,
+   §10 CdC). Brier moyen par configuration sur toutes les issues, et par axe
+   d'ablation « avec / sans ». */
+function computePredictionStats() {
+  const settled = predictionsData.predictions.filter(p => p.settled && p.brier);
+  const avgBrier = cfg => {
+    let sum = 0, n = 0;
+    for (const p of settled) {
+      const b = p.brier[cfg];
+      if (!b) continue;
+      for (const issue of PRED_ISSUES) {
+        if (typeof b[issue] === "number") { sum += b[issue]; n++; }
+      }
+    }
+    return n ? sum / n : null;
+  };
+  const axes = [];
+  for (const [key, sansCfg] of [["saison", "sansSaison"], ["pondération", "sansPondération"], ["modèle (Dixon)", "dixon"]]) {
+    const full = avgBrier("full"), sans = avgBrier(sansCfg);
+    if (full != null && sans != null) axes.push({ key, brierFull: full, brierSans: sans });
+  }
+  return {
+    count: settled.length,
+    brierFull: avgBrier("full"),
+    brierPoisson: avgBrier("poisson"),
+    brierDixon: avgBrier("dixon"),
+    axes,
+  };
+}
 function updateBetsBadge() {
   const el = $("#betsCount");
   if (!el) return;
@@ -1509,6 +1644,9 @@ async function loadDetail(id, baseEvent) {
   }
   if (state.detailEventId !== id) return; // l'utilisateur a fermé entre-temps
   renderDetail();
+  /* Enregistrement automatique de la prédiction pour cette fiche consultée
+     (§13.4, §16 CdC) — accélère la collecte sans action utilisateur. */
+  recordPredictionForEvent(state.detailData).catch(() => {});
   refreshMoves().then(changed => { if (changed && state.detailData && state.detailEventId === id) renderDetail(); }).catch(() => {});
   startDetailTimers();
 }
@@ -2451,6 +2589,7 @@ function renderBetsView() {
   if (!wrap) return;
   const bets = betsData.bets;
   const stats = computeBetStats(bets);
+  const predStats = computePredictionStats();
   const openBets = bets.filter(b => b.status === "open").sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
   const settledAsc = bets.filter(b => b.status === "win" || b.status === "loss")
     .slice().sort((a, b) => String(a.settledAt || a.createdAt || "").localeCompare(String(b.settledAt || b.createdAt || "")));
@@ -2562,6 +2701,7 @@ function renderBetsView() {
         const verdict = helps ? `<span class="pnl-pos">l'ajustement aide</span>` : a.sansWins > a.n / 2 ? `<span class="pnl-neg">l'ajustement nuit</span>` : `<span class="sub">neutre</span>`;
         return `axe « ${a.key} » : Brier avec ${a.brierFull.toFixed(3)} / sans ${a.brierSans.toFixed(3)} → ${verdict} <span class="sub">(${a.n} paris)</span>`;
       }).join(" · ")}</p>` : ""}
+      ${predStats.count > 0 ? `<p class="hint" style="margin-top:6px"><b>Prédictions auto (§13.4 CdC)</b> : ${predStats.count} match(s) consulté(s) et réglé(s) · Brier modèle actif <b>${predStats.brierFull.toFixed(3)}</b> · Poisson ${predStats.brierPoisson.toFixed(3)} / Dixon ${predStats.brierDixon.toFixed(3)} ${predStats.axes.length ? `· ablation : ${predStats.axes.map(a => `« ${a.key} » ${a.brierFull <= a.brierSans ? "aide" : "nuit"} (${a.brierFull.toFixed(3)}/${a.brierSans.toFixed(3)})`).join(" · ")}` : ""} <span class="sub">(toutes les fiches consultées, pas seulement les paris — collection accélérée)</span></p>` : ""}
       ${groupTable("Par probabilité annoncée par le modèle", stats.byProb, k => k)}
       ${groupTable("Par marché", stats.byMarket, marketLabel)}
       ${groupTable("Par écart modèle / cote à la prise du pari", stats.byEdge, k => k)}
@@ -2746,6 +2886,7 @@ function init() {
   renderLeagueChips();
   renderList();
   loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); }).catch(() => {});
+  loadPredictions().then(() => settlePredictions()).catch(() => {});
   loadAllFixtures().catch(() => {
     state.fixturesState = "error";
     setStatus("Aucune donnée reçue de la source (SofaScore). Vérifiez votre connexion internet, puis touchez « Actualiser ».", true);
