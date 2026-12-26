@@ -280,6 +280,8 @@ function modelCandidates(ev, model, o) {
     key, label, short, p, dec: dec || null,
     fair: (f === null || f === undefined) ? null : f,
     edge: (dec && f !== null && f !== undefined) ? p - f : null,
+    /* Espérance de rendement (§8.3 CdC) : EV = (p × c) − 1 */
+    ev: (dec && p !== null && p !== undefined) ? (p * dec - 1) : null,
   });
   return [
     mk("1", `Victoire ${hs} (1)`, "1", model.home, o.home, fair[0]),
@@ -308,10 +310,12 @@ function verdictBanner(best) {
     const kFrac = (betsData.settings && betsData.settings.kellyFrac) || 0.125;
     const kLabel = ({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8";
     const k = kellyQuarter(best.p, best.dec, kFrac);
+    const evPct = best.ev !== null && best.ev !== undefined ? (best.ev * 100) : null;
     return `<div class="verdict ${fav ? "fav" : "slight"}">
       <b class="v-title">${fav ? "Paris favorable selon le modèle" : "Légère valeur détectée selon le modèle"}</b><br>
       Le modèle donne <b>${pct(best.p)}</b> de probabilité à « ${esc(best.label)} » (cote ${best.dec.toFixed(2)}),
       contre ${pct(best.fair)} dans le prix du marché — écart de <b>+${(best.edge * 100).toFixed(1).replace(".", ",")} points</b>.
+      ${evPct !== null ? `<br>Espérance de rendement (EV) : <b class="${evPct >= 0 ? "pnl-pos" : "pnl-neg"}">${evPct >= 0 ? "+" : ""}${evPct.toFixed(1).replace(".", ",")} %</b> <span class="sub">(EV = p × cote − 1, sur la base du modèle)</span>` : ""}
       ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel}) : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
       <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
@@ -749,7 +753,7 @@ function matchCardHTML(ev) {
     <span class="team-row">${logoHTML(ev.homeTeam)}<span class="team-name ${homeWin ? "winner" : ""}">${esc(ev.homeTeam.name)}</span><span data-pos-for="${ev.homeTeam.id}"></span>${scoreHTML(ev, "home")}</span>
     <span class="team-row">${logoHTML(ev.awayTeam)}<span class="team-name ${awayWin ? "winner" : ""}">${esc(ev.awayTeam.name)}</span><span data-pos-for="${ev.awayTeam.id}"></span>${scoreHTML(ev, "away")}</span>
     ${oddsChipsHTML(ev)}
-    <span class="card-note">${polyBadge}${ubBadge}${moveBadge}<span data-value-for="${ev.id}">${cv ? `<span class="value-badge" title="Écart modèle xG vs cote">Valeur ${esc(cv.short)} ${cv.dec.toFixed(2)} (+${Math.round(cv.edge * 100)} %)</span>` : ""}</span><span data-note-for="${ev.id}"></span></span>
+    <span class="card-note">${polyBadge}${ubBadge}${moveBadge}<span data-value-for="${ev.id}">${cv ? `<span class="value-badge" title="Écart modèle xG vs cote (edge) et espérance de rendement (EV)">Valeur ${esc(cv.short)} ${cv.dec.toFixed(2)} (edge +${Math.round(cv.edge * 100)} %${cv.ev !== null && cv.ev !== undefined ? ` · EV ${cv.ev >= 0 ? "+" : ""}${(cv.ev * 100).toFixed(0)} %` : ""})</span>` : ""}</span><span data-note-for="${ev.id}"></span></span>
   </button>`;
 }
 
