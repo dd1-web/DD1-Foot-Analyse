@@ -31,11 +31,11 @@ const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, 
 const CACHE_PREFIX = "pf_v1_";
 const TTL = {
   seasons: 24 * 3600e3,
-  fixtures: 5 * 60e3,
+  fixtures: 10 * 60e3,              // reduced (was 5min) — lessen SofaScore calls (§anti-403)
   teamLast: 30 * 60e3,
   stats: 30 * 24 * 3600e3,           // un match terminé ne change plus
-  lineups: 5 * 60e3,
-  odds: 0,                           // jamais en cache persistant
+  lineups: 10 * 60e3,                // reduced (was 5min)
+  odds: 2 * 60e3,                    // reduced (was 0 = no cache) — cotes cached 2 min
   standings: 6 * 3600e3,
   event: 30 * 60e3,
 };
@@ -143,6 +143,11 @@ function cacheSet(key, v) {
 
 /* ---------- Concurrence limitée + déduplication ---------- */
 const inflight = new Map();
+/* Backoff anti-403/429 (§anti-robot) : après un blocage, on évite de refetcher
+   cette URL pendant un délai exponentiel (10 min → 20 → 40 → max 1 h) et on
+   sert le cache même expiré. Un succès réinitialise le backoff. */
+const backoffUntil = new Map();   // key -> timestamp ms
+const backoffCount = new Map();   // key -> nombre d'échecs consécutifs
 let running = 0; const queue = [];
 function schedule(fn) {
   return new Promise((resolve, reject) => {
@@ -154,6 +159,16 @@ function schedule(fn) {
 
 async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {}) {
   const key = cacheKey || url;
+  if (!bypass) {
+    const boUntil = backoffUntil.get(key) || 0;
+    if (boUntil > Date.now()) {
+      const hit = cacheGet(key, 0); // sert le cache même expiré pendant le backoff
+      if (hit !== null) return hit;
+      const err = new Error("HTTP 403 (backoff actif)");
+      err.code = "backoff";
+      throw err;
+    }
+  }
   if (!bypass && ttl > 0) {
     const hit = cacheGet(key, ttl);
     if (hit !== null) return hit;
@@ -164,8 +179,16 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
     try {
       const res = await fetch(url, { headers: { "Accept": "application/json" }, signal: ctrl ? ctrl.signal : undefined });
+      if (res.status === 403 || res.status === 429) {
+        const n = backoffCount.get(key) || 0;
+        backoffCount.set(key, n + 1);
+        const delay = Math.min(10 * 60e3 * Math.pow(2, n), 60 * 60e3); // 10min → 20 → 40 → max 1h
+        backoffUntil.set(key, Date.now() + delay);
+        throw new Error("HTTP " + res.status);
+      }
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
+      backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
       if (ttl > 0 && !bypass) cacheSet(key, data);
       return data;
     } finally {
@@ -1731,17 +1754,20 @@ function startDetailTimers() {
       el.textContent = cd ? `Coup d'envoi ${cd}` : "Le match commence…";
     }
   }, 1000);
-  /* Rafraîchissement automatique des cotes */
+  /* Rafraîchissement automatique des cotes — réduit à 2 min (was 30s) pour
+     limiter les appels SofaScore ; les cotes bougent peu en quelques minutes.
+     Le cache TTL.odds (2 min) évite les refetch inutiles ; le bouton
+     d'actualisation manuel force toujours le refresh (bypass). */
   const maybeRefresh = async () => {
     if (!$("#autoRefresh").checked || state.detailEventId !== id) return;
     const before = state.oddsByEvent.get(id);
-    const after = await refreshOddsFor(id, true);
+    const after = await refreshOddsFor(id, false);
     if (!after || state.detailEventId !== id) return;
     updateOddsSections(before, after);
     const stamp = document.querySelector("[data-odds-updated]");
     if (stamp) stamp.textContent = "actualisées à " + new Date().toLocaleTimeString("fr-FR");
   };
-  state.oddsTimer = setInterval(maybeRefresh, 30000);
+  state.oddsTimer = setInterval(maybeRefresh, 120000);
 }
 
 function updateOddsSections(before, after) {

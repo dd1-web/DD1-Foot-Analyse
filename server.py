@@ -44,7 +44,7 @@ BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
 SNAPSHOT_FILE = Path(__file__).resolve().parent / "odds_snapshots.jsonl"
 LEAGUE_IDS = [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015]
-POLL_INTERVAL = 300          # toutes les 5 minutes
+POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
 POLL_HORIZON = 48 * 3600     # matchs dans les prochaines 48 h
 SNAP_LOCK = threading.Lock()
 LAST_ODDS = {}               # eventId -> dernier relevé combiné {"s": sofa, "u": unibet}
