@@ -297,32 +297,40 @@ function bestCandidate(cands) {
   return cands.reduce((a, b) => (b.edge > a.edge ? b : a), cands[0]);
 }
 
-function verdictBanner(best) {
+function verdictBanner(cands) {
   const sub = "Estimation issue uniquement des xG des 5 derniers matchs : ce n'est pas une garantie. Les cotes évoluent — revérifiez-les chez votre bookmaker avant de parier.";
-  if (!best) {
+  const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
+  const kFrac = (betsData.settings && betsData.settings.kellyFrac) || 0.125;
+  const kLabel = ({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8";
+  if (!cands || !cands.length) {
     return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : cotes indisponibles</b><br>
       Impossible de comparer le modèle xG au marché sur ce match pour le moment.
       <span class="v-sub">${sub}</span></div>`;
   }
-  const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
-  if (best.edge >= minEdge) {
+  /* Toutes les values détectées au-dessus du seuil, triées par edge décroissant */
+  const values = cands.filter(c => c.edge >= minEdge).sort((a, b) => b.edge - a.edge);
+  if (!values.length) {
+    return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : pas de valeur nette</b><br>
+      Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, plus de 2,5 buts, les deux équipes marquent).
+      <span class="v-sub">${sub}</span></div>`;
+  }
+  const blocks = values.map((best, idx) => {
     const fav = best.edge >= minEdge + 0.05;
-    const kFrac = (betsData.settings && betsData.settings.kellyFrac) || 0.125;
-    const kLabel = ({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8";
     const k = kellyQuarter(best.p, best.dec, kFrac);
     const evPct = best.ev !== null && best.ev !== undefined ? (best.ev * 100) : null;
-    return `<div class="verdict ${fav ? "fav" : "slight"}">
-      <b class="v-title">${fav ? "Paris favorable selon le modèle" : "Légère valeur détectée selon le modèle"}</b><br>
+    return `<div class="verdict ${fav ? "fav" : "slight"}" style="${idx > 0 ? "margin-top:10px" : ""}">
+      <b class="v-title">${values.length > 1 ? `Value ${idx + 1}/${values.length} · ` : ""}${fav ? "Paris favorable selon le modèle" : "Légère valeur détectée selon le modèle"}</b><br>
       Le modèle donne <b>${pct(best.p)}</b> de probabilité à « ${esc(best.label)} » (cote ${best.dec.toFixed(2)}),
       contre ${pct(best.fair)} dans le prix du marché — écart de <b>+${(best.edge * 100).toFixed(1).replace(".", ",")} points</b>.
       ${evPct !== null ? `<br>Espérance de rendement (EV) : <b class="${evPct >= 0 ? "pnl-pos" : "pnl-neg"}">${evPct >= 0 ? "+" : ""}${evPct.toFixed(1).replace(".", ",")} %</b> <span class="sub">(EV = p × cote − 1, sur la base du modèle)</span>` : ""}
       ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel}) : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
       <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
-  }
-  return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : pas de valeur nette</b><br>
-    Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, plus de 2,5 buts, les deux équipes marquent).
-    <span class="v-sub">${sub}</span></div>`;
+  });
+  const header = values.length > 1
+    ? `<div class="verdict neutral" style="margin-bottom:8px"><b class="v-title">${values.length} values détectées selon le modèle</b><br><span class="v-sub">Toutes les opportunités au-dessus du seuil de ${Math.round(minEdge * 100)} % d'écart, triées par edge décroissant.</span></div>`
+    : "";
+  return header + blocks.join("");
 }
 
 /* Valeur calculable sans réseau (analyses déjà en cache, ex. après une visite du détail) */
@@ -1669,7 +1677,7 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   /* Verdict : on privilégie le modèle 5 (récent), sinon 10, sinon 20 */
   const primary = m5 || m10 || m20;
-  const verdict = verdictBanner(bestCandidate(modelCandidates(ev, primary.model, o)));
+  const verdict = verdictBanner(modelCandidates(ev, primary.model, o));
 
   const covLabel = (m) => {
     if (!m) return "";
