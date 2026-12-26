@@ -35,14 +35,41 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8080"))
 UPSTREAM = "https://www.sofascore.com"
-BETS_FILE = Path(__file__).resolve().parent / "historique_bets.json"
-PREDICTIONS_FILE = Path(__file__).resolve().parent / "predictions.json"  # prédictions auto par fiche consultée (§13.4, §16 CdC)
-LEGACY_BETS_FILE = Path(__file__).resolve().parent / "bets.json"  # ancien nom, migré au démarrage
+
+# --- Dossier de données persistant (HORS du dossier de l'app) ----------------
+# Les données utilisateur (paris, prédictions, clé API, relevés de cotes) vivent
+# ici pour survivre aux mises à jour/réinstallations de l'app : install.sh ne
+# touche pas ce dossier. Les paris ne sont supprimés que sur action explicite
+# de l'utilisateur. Surchargeable via la variable d'environnement DD1_DATA_DIR.
+APP_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("DD1_DATA_DIR") or (Path.home() / ".dd1-data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+_DATA_FILES = ["historique_bets.json", "predictions.json", "odds_snapshots.jsonl",
+               "odds_api_config.json", "odds_api_cache.json", "bets.json"]
+
+def _migrate_data_files():
+    """Copie les fichiers de données présents dans le dossier de l'app mais
+    absents du dossier de données (migration depuis une installation ancienne).
+    Ne jamais écraser un fichier existant du dossier de données."""
+    for name in _DATA_FILES:
+        src, dst = APP_DIR / name, DATA_DIR / name
+        if src.exists() and not dst.exists():
+            try:
+                dst.write_bytes(src.read_bytes())
+            except Exception:
+                pass
+
+_migrate_data_files()
+
+BETS_FILE = DATA_DIR / "historique_bets.json"
+PREDICTIONS_FILE = DATA_DIR / "predictions.json"  # prédictions auto par fiche consultée (§13.4, §16 CdC)
+LEGACY_BETS_FILE = DATA_DIR / "bets.json"  # ancien nom, migré au démarrage
 BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125}, "bets": []}
 
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
-SNAPSHOT_FILE = Path(__file__).resolve().parent / "odds_snapshots.jsonl"
+SNAPSHOT_FILE = DATA_DIR / "odds_snapshots.jsonl"
 LEAGUE_IDS = [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015]
 POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
 POLL_HORIZON = 48 * 3600     # matchs dans les prochaines 48 h
@@ -53,8 +80,8 @@ LAST_ODDS = {}               # eventId -> dernier relevé combiné {"s": sofa, "
 # =============================================================================
 # The Odds API — multi-books FR + Pinnacle (clé côté serveur uniquement)
 # =============================================================================
-ODDS_CFG_FILE = Path(__file__).resolve().parent / "odds_api_config.json"
-ODDS_CACHE_FILE = Path(__file__).resolve().parent / "odds_api_cache.json"
+ODDS_CFG_FILE = DATA_DIR / "odds_api_config.json"
+ODDS_CACHE_FILE = DATA_DIR / "odds_api_cache.json"
 ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 
 # SofaScore unique-tournament id -> The Odds API sport key

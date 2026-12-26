@@ -24,8 +24,20 @@ fi
 
 # 2. Télécharger l'application
 echo "[2/5] Téléchargement de l'application..."
+# Les données utilisateur (paris, prédictions, clé API, relevés) vivent dans un
+# dossier persistant HORS de l'app et ne sont JAMAIS supprimées par la mise à
+# jour — sauf suppression explicite de l'utilisateur dans l'app.
+DATA_DIR="$HOME/.dd1-data"
+mkdir -p "$DATA_DIR"
 if [ -d "$INSTALL_DIR" ]; then
     echo "  Dossier existant trouvé, mise à jour..."
+    # Migrer les données présentes dans l'app mais absentes du dossier persistant
+    for f in historique_bets.json predictions.json odds_snapshots.jsonl odds_api_config.json odds_api_cache.json bets.json; do
+        if [ -f "$INSTALL_DIR/$f" ] && [ ! -f "$DATA_DIR/$f" ]; then
+            echo "  Migration de $f vers le dossier de données persistant..."
+            cp "$INSTALL_DIR/$f" "$DATA_DIR/$f"
+        fi
+    done
     rm -rf "$INSTALL_DIR"
 fi
 mkdir -p "$INSTALL_DIR"
@@ -76,5 +88,6 @@ echo ""
 echo "Puis ouvrez : http://127.0.0.1:8080/"
 echo ""
 echo "Pour mettre à jour : relancez cette commande d'installation."
-echo "Vos paris sont conservés dans historique_bets.json"
+echo "Vos paris et données sont conservés dans : $DATA_DIR"
+echo "(ils ne sont PAS supprimés lors d'une mise à jour)"
 echo ""

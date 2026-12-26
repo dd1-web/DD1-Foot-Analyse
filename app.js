@@ -191,6 +191,16 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
       backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
       if (ttl > 0 && !bypass) cacheSet(key, data);
       return data;
+    } catch (err) {
+      /* Mode hors-ligne / dégradé : en cas d'échec réseau ou HTTP et si un cache
+         existe (même expiré), le servir pour que l'app s'ouvre avec les matchs en
+         mémoire même si SofaScore est inaccessible. Les appels forcés (bypass)
+         propagent l'erreur pour informer l'utilisateur. */
+      if (!bypass) {
+        const stale = cacheGet(key, 0);
+        if (stale !== null) return stale;
+      }
+      throw err;
     } finally {
       if (timer) clearTimeout(timer);
     }
