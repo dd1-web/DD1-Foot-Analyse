@@ -37,11 +37,9 @@ if curl -s http://127.0.0.1:8080/ > /dev/null 2>&1; then
     echo ""
     echo "Pour installer comme app : menu ⋮ → 'Installer l'application'"
     echo ""
-    # Ouvrir automatiquement Chrome en navigation privée (fenêtre séparée,
-    # ne touche ni à tes onglets normaux ni à tes données Chrome normales)
-    am start -a android.intent.action.VIEW -d "http://127.0.0.1:8080/" \
-        -n com.android.chrome/.Main --incognito >/dev/null 2>&1 || \
+    # Ouvrir automatiquement le navigateur (Chrome normal)
     termux-open-url "http://127.0.0.1:8080/" 2>/dev/null || \
+    am start -a android.intent.action.VIEW -d "http://127.0.0.1:8080/" >/dev/null 2>&1 || \
     echo "  (Ouvrez l'URL manuellement)"
 else
     echo "Erreur : le serveur ne répond pas. Consultez server.log"
