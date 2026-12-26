@@ -964,6 +964,8 @@ async function analyzeTeamLast5(teamId, count) {
       comp: (ev.uniqueTournament && ev.uniqueTournament.name) || (ev.tournament && ev.tournament.name) || "",
       opp: isHome ? ev.awayTeam.name : ev.homeTeam.name,
       oppShort: (isHome ? ev.awayTeam.shortName : ev.homeTeam.shortName) || "",
+      oppId: isHome ? ev.awayTeam.id : ev.homeTeam.id,
+      oppTid: (ev.uniqueTournament && ev.uniqueTournament.id) || null,
       venue: isHome ? "D" : "E",
       gf, ga,
       form: gf > ga ? "V" : gf === ga ? "N" : "D",
@@ -982,15 +984,39 @@ async function analyzeTeamLast5(teamId, count) {
   }));
   rows.sort((a, b) => b.date - a.date); // plus récent d'abord
 
+  /* Force adverse : position au classement de l'adversaire, convertie en facteur
+     autour de 1.0 (1.5 = adversaire très fort, 0.5 = adversaire faible).
+     Sert à contextualiser les stats récentes selon la qualité des adversaires (§5 CdC). */
+  await Promise.all(rows.map(async r => {
+    r.oppStrength = null;
+    if (!r.oppId || !r.oppTid) return;
+    try {
+      const posMap = await loadStandingsPositions(r.oppTid);
+      if (!posMap) return;
+      const pos = posMap.get(r.oppId);
+      if (!pos) return;
+      const teamCount = posMap.size;
+      if (!teamCount) return;
+      r.oppPosition = pos;
+      /* Force adverse progressive : 0.5 (dernier) → ~1.0 (médian) → ~1.5 (premier).
+         Formule : 0.5 + (teamCount - pos) / teamCount, bornée à [0.5, 1.5]. */
+      r.oppStrength = Math.min(1.5, Math.max(0.5, 0.5 + (teamCount - pos) / teamCount));
+    } catch (_) { /* force adverse inconnue */ }
+  }));
+
   const avg = key => {
     const vals = rows.map(r => r[key]).filter(v => v !== null && v !== undefined);
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
   };
-  /* Moyenne pondérée : le match le plus récent pèse plus (décroissance exponentielle ~0.85)
-     rows[0] = plus récent. Utile pour capturer une dynamique récente sans ignorer le passé. */
+  /* Moyenne pondérée : combine la récence (décroissance exponentielle ~0.85)
+     et la force de l'adversaire (contextualisation §5 CdC).
+     rows[0] = plus récent. */
   const weightedAvg = key => {
-    const pairs = rows.map((r, i) => ({ v: r[key], w: Math.pow(0.85, i) }))
-      .filter(p => p.v !== null && p.v !== undefined);
+    const pairs = rows.map((r, i) => {
+      const timeW = Math.pow(0.85, i);
+      const oppW = r.oppStrength != null ? r.oppStrength : 1.0;
+      return { v: r[key], w: timeW * oppW };
+    }).filter(p => p.v !== null && p.v !== undefined);
     if (!pairs.length) return null;
     const sw = pairs.reduce((s, p) => s + p.w, 0);
     return pairs.reduce((s, p) => s + p.v * p.w, 0) / sw;
@@ -1273,7 +1299,7 @@ function stopDetailTimers() {
 
 async function loadDetail(id, baseEvent) {
   const tid = baseEvent ? compIdOf(baseEvent) : null;
-  const [eventRes, lineupsRes, h2hRes, home5Res, away5Res, home10Res, away10Res, oddsRes, booksRes, posRes] = await Promise.allSettled([
+  const [eventRes, lineupsRes, h2hRes, home5Res, away5Res, home10Res, away10Res, home20Res, away20Res, oddsRes, booksRes, posRes] = await Promise.allSettled([
     fetchJSON(`${API}/event/${id}`, { ttl: TTL.event }),
     fetchJSON(`${API}/event/${id}/lineups`, { ttl: TTL.lineups }),
     fetchJSON(`${API}/event/${id}/h2h`, { ttl: 6 * 3600e3 }),
@@ -1281,6 +1307,8 @@ async function loadDetail(id, baseEvent) {
     (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 5); })(),
     (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 10); })(),
     (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 10); })(),
+    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 20); })(),
+    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 20); })(),
     refreshOddsFor(id, false),
     (async () => { try { return await fetchBooksOdds(baseEvent, false); } catch (_) { return null; } })(),
     tid ? loadStandingsPositions(tid) : Promise.resolve(null),
@@ -1295,6 +1323,8 @@ async function loadDetail(id, baseEvent) {
   const away5 = away5Res.status === "fulfilled" ? away5Res.value : null;
   const home10 = home10Res.status === "fulfilled" ? home10Res.value : null;
   const away10 = away10Res.status === "fulfilled" ? away10Res.value : null;
+  const home20 = home20Res.status === "fulfilled" ? home20Res.value : null;
+  const away20 = away20Res.status === "fulfilled" ? away20Res.value : null;
   state.detailData = {
     weather,
     ev,
@@ -1306,6 +1336,8 @@ async function loadDetail(id, baseEvent) {
     awayAnalysis5: away5,
     homeAnalysis10: home10,
     awayAnalysis10: away10,
+    homeAnalysis20: home20,
+    awayAnalysis20: away20,
     positions: posRes.status === "fulfilled" ? posRes.value : null,
   };
   state.detailData.refCards = null;
@@ -1575,17 +1607,21 @@ function buildOneModel(ev, homeA, awayA, label, opts) {
 }
 
 function modelSectionHTML(ev, homeA, awayA) {
-  /* Rétrocompat : homeA/awayA = 5 matchs. On utilise aussi les analyses 10 si présentes. */
+  /* Rétrocompat : homeA/awayA = 5 matchs. On utilise aussi les analyses 10 et 20 si présentes. */
   const d = state.detailData || {};
   const h5 = d.homeAnalysis5 || homeA;
   const a5 = d.awayAnalysis5 || awayA;
   const h10 = d.homeAnalysis10 || null;
   const a10 = d.awayAnalysis10 || null;
+  const h20 = d.homeAnalysis20 || null;
+  const a20 = d.awayAnalysis20 || null;
 
   const m5 = buildOneModel(ev, h5, a5, "5 matchs", { useWeighted: true, homeAdv: 1.08 });
   const m10 = buildOneModel(ev, h10, a10, "10 matchs", { useWeighted: true, homeAdv: 1.08 });
+  const m20 = buildOneModel(ev, h20, a20, "20 matchs", { useWeighted: true, homeAdv: 1.08 });
 
-  if (!m5 && !m10) {
+  const models = [m5, m10, m20].filter(Boolean);
+  if (!models.length) {
     return `<section class="section" data-model-box><h3>Modèle de probabilités</h3>
       <div class="err">xG insuffisants pour construire le modèle (données non disponibles pour ces équipes).</div></section>`;
   }
@@ -1604,26 +1640,31 @@ function modelSectionHTML(ev, homeA, awayA) {
   const bar = p => `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
   const rec = (market, sel, label, dec, p, f) => dec ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null) : null;
 
-  /* Accord / désaccord entre 5 et 10 */
+  /* Accord / désaccord entre les fenêtres disponibles */
   let agreeNote = "";
-  if (m5 && m10) {
-    const diffs = [
-      Math.abs(m5.model.home - m10.model.home),
-      Math.abs(m5.model.draw - m10.model.draw),
-      Math.abs(m5.model.away - m10.model.away),
-    ];
+  if (models.length >= 2) {
+    const base = models[0];
+    const diffs = [];
+    for (let i = 1; i < models.length; i++) {
+      diffs.push(
+        Math.abs(base.model.home - models[i].model.home),
+        Math.abs(base.model.draw - models[i].model.draw),
+        Math.abs(base.model.away - models[i].model.away),
+      );
+    }
     const maxDiff = Math.max(...diffs);
+    const labels = models.map(m => m.label).join(" / ");
     if (maxDiff >= 0.08) {
-      agreeNote = `<div class="model-disagree">⚠ Les fenêtres 5 et 10 matchs divergent nettement (écart max ${(maxDiff * 100).toFixed(0)} pts). La forme récente (5) et la tendance (10) ne disent pas la même chose — prudence.</div>`;
+      agreeNote = `<div class="model-disagree">⚠ Les fenêtres (${labels}) divergent nettement (écart max ${(maxDiff * 100).toFixed(0)} pts). La forme récente et la tendance de fond ne disent pas la même chose — prudence.</div>`;
     } else if (maxDiff <= 0.03) {
-      agreeNote = `<div class="model-agree">✓ Les deux fenêtres sont cohérentes (écart max ${(maxDiff * 100).toFixed(0)} pts). Signal plus fiable.</div>`;
+      agreeNote = `<div class="model-agree">✓ Les fenêtres sont cohérentes (écart max ${(maxDiff * 100).toFixed(0)} pts). Signal plus fiable.</div>`;
     } else {
-      agreeNote = `<div class="model-neutral">Écart modéré entre 5 et 10 matchs (max ${(maxDiff * 100).toFixed(0)} pts).</div>`;
+      agreeNote = `<div class="model-neutral">Écart modéré entre les fenêtres (max ${(maxDiff * 100).toFixed(0)} pts).</div>`;
     }
   }
 
-  /* Verdict : on privilégie le modèle 5 (récent) s'il existe, sinon 10 */
-  const primary = m5 || m10;
+  /* Verdict : on privilégie le modèle 5 (récent), sinon 10, sinon 20 */
+  const primary = m5 || m10 || m20;
   const verdict = verdictBanner(bestCandidate(modelCandidates(ev, primary.model, o)));
 
   const covLabel = (m) => {
@@ -1636,15 +1677,15 @@ function modelSectionHTML(ev, homeA, awayA) {
   const modelCol = (m, key) => m ? pct(m.model[key]) + bar(m.model[key]) : "—";
   const edgeCol = (m, key, f) => m ? edgeCell(m.model[key], f) : "—";
 
-  const hasBoth = m5 && m10;
-  const rowDual = (lbl, key, f, recAttr) => {
-    if (hasBoth) {
+  const hasMulti = models.length >= 2;
+  const rowMulti = (lbl, key, f, recAttr) => {
+    if (hasMulti) {
+      const cells = models.map(m => `<td>${modelCol(m, key)}</td>`).join("");
       return `<tr>
         <td style="font-weight:650">${lbl}</td>
-        <td>${modelCol(m5, key)}</td>
-        <td>${modelCol(m10, key)}</td>
+        ${cells}
         <td>${f !== null && f !== undefined ? pct(f) : "—"}</td>
-        <td>${edgeCol(m5, key, f)}</td>
+        <td>${edgeCol(primary, key, f)}</td>
         <td style="text-align:right">${recAttr ? `<button class="btn mini primary" ${recAttr}>+ Paris</button>` : ""}</td>
       </tr>`;
     }
@@ -1658,39 +1699,39 @@ function modelSectionHTML(ev, homeA, awayA) {
     </tr>`;
   };
 
-  const thead = hasBoth
-    ? `<thead><tr><th>Marché</th><th>Modèle 5</th><th>Modèle 10</th><th>Cote (implicite)</th><th>Edge (5)</th><th></th></tr></thead>`
+  const thead = hasMulti
+    ? `<thead><tr><th>Marché</th>${models.map(m => `<th>Modèle ${m.label.replace(" matchs", "")}</th>`).join("")}<th>Cote (implicite)</th><th>Edge (${primary.label.replace(" matchs", "")})</th><th></th></tr></thead>`
     : `<thead><tr><th>Marché</th><th>Modèle</th><th>Cote (implicite)</th><th>Edge</th><th></th></tr></thead>`;
 
   const lambdaChips = [];
-  if (m5) {
-    lambdaChips.push(`<span class="lambda-chip">5 · ${esc(ev.homeTeam.shortName || ev.homeTeam.name)} λ <b>${m5.lam.home.toFixed(2)}</b></span>`);
-    lambdaChips.push(`<span class="lambda-chip">5 · ${esc(ev.awayTeam.shortName || ev.awayTeam.name)} λ <b>${m5.lam.away.toFixed(2)}</b></span>`);
-  }
-  if (m10) {
-    lambdaChips.push(`<span class="lambda-chip muted">10 · ${esc(ev.homeTeam.shortName || ev.homeTeam.name)} λ <b>${m10.lam.home.toFixed(2)}</b></span>`);
-    lambdaChips.push(`<span class="lambda-chip muted">10 · ${esc(ev.awayTeam.shortName || ev.awayTeam.name)} λ <b>${m10.lam.away.toFixed(2)}</b></span>`);
+  for (const m of models) {
+    const muted = m !== m5 ? " muted" : "";
+    lambdaChips.push(`<span class="lambda-chip${muted}">${m.label.replace(" matchs", "")} · ${esc(ev.homeTeam.shortName || ev.homeTeam.name)} λ <b>${m.lam.home.toFixed(2)}</b></span>`);
+    lambdaChips.push(`<span class="lambda-chip${muted}">${m.label.replace(" matchs", "")} · ${esc(ev.awayTeam.shortName || ev.awayTeam.name)} λ <b>${m.lam.away.toFixed(2)}</b></span>`);
   }
 
-  const sub = hasBoth
-    ? "Poisson · comparaison 5 vs 10 matchs (pondéré + avantage domicile)"
-    : `Poisson · basé sur les ${(m5 ? 5 : 10)} derniers matchs (pondéré)`;
+  const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
+  const sub = hasMulti
+    ? `Poisson · comparaison ${winLabels} matchs (pondéré temps + adversaire, avantage domicile)`
+    : `Poisson · basé sur les ${primary.label} (pondéré temps + adversaire)`;
+
+  const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
 
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span></h3>
-    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents et léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % signale une valeur potentielle — à confirmer avec votre analyse.</p>
+    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % signale une valeur potentielle — à confirmer avec votre analyse.</p>
     ${verdict}
     ${agreeNote}
     <div class="lambdas">${lambdaChips.join("")}</div>
-    <p class="hint" style="margin-top:4px">${m5 ? "5 matchs : " + covLabel(m5) : ""}${m5 && m10 ? " · " : ""}${m10 ? "10 matchs : " + covLabel(m10) : ""}</p>
+    <p class="hint" style="margin-top:4px">${covParts.join(" · ")}</p>
     <div class="table-wrap"><table class="model-table">
       ${thead}
       <tbody>
-        ${rowDual("1 · Domicile", "home", fair[0], rec("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o && o.home, primary.model.home, fair[0]))}
-        ${rowDual("N · Nul", "draw", fair[1], rec("1x2", "X", "Match nul (N)", o && o.draw, primary.model.draw, fair[1]))}
-        ${rowDual("2 · Extérieur", "away", fair[2], rec("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o && o.away, primary.model.away, fair[2]))}
-        ${rowDual("Plus de 2,5 buts", "over25", fairOu[0], rec("over25", "over", "Plus de 2,5 buts", o && o.ou25 && o.ou25.Over, primary.model.over25, fairOu[0]))}
-        ${rowDual("Les 2 équipes marquent (oui)", "btts", fairBtts[0], rec("btts", "yes", "Les 2 équipes marquent (oui)", o && o.btts && o.btts.Yes, primary.model.btts, fairBtts[0]))}
+        ${rowMulti("1 · Domicile", "home", fair[0], rec("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o && o.home, primary.model.home, fair[0]))}
+        ${rowMulti("N · Nul", "draw", fair[1], rec("1x2", "X", "Match nul (N)", o && o.draw, primary.model.draw, fair[1]))}
+        ${rowMulti("2 · Extérieur", "away", fair[2], rec("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o && o.away, primary.model.away, fair[2]))}
+        ${rowMulti("Plus de 2,5 buts", "over25", fairOu[0], rec("over25", "over", "Plus de 2,5 buts", o && o.ou25 && o.ou25.Over, primary.model.over25, fairOu[0]))}
+        ${rowMulti("Les 2 équipes marquent (oui)", "btts", fairBtts[0], rec("btts", "yes", "Les 2 équipes marquent (oui)", o && o.btts && o.btts.Yes, primary.model.btts, fairBtts[0]))}
       </tbody>
     </table></div>
   </section>`;
@@ -1771,14 +1812,17 @@ function xgSectionHTML(ev, homeA, awayA) {
   const both = homeA && awayA;
   const d = state.detailData || {};
   const h10 = d.homeAnalysis10, a10 = d.awayAnalysis10;
+  const h20 = d.homeAnalysis20, a20 = d.awayAnalysis20;
   const dualNote = (h10 && a10 && h10.avgXgf != null && a10.avgXgf != null && homeA && awayA)
     ? `<div class="kpi-row" style="margin-bottom:10px">
         <div class="kpi"><div class="k-lbl">xG créés · 5 matchs</div><div class="k-val">${fmt2(homeA.avgXgf)} / ${fmt2(awayA.avgXgf)}</div></div>
         <div class="kpi"><div class="k-lbl">xG créés · 10 matchs</div><div class="k-val">${fmt2(h10.avgXgf)} / ${fmt2(a10.avgXgf)}</div></div>
+        ${h20 && a20 && h20.avgXgf != null && a20.avgXgf != null ? `<div class="kpi"><div class="k-lbl">xG créés · 20 matchs</div><div class="k-val">${fmt2(h20.avgXgf)} / ${fmt2(a20.avgXgf)}</div></div>` : ""}
         <div class="kpi"><div class="k-lbl">xG encaissés · 5</div><div class="k-val">${fmt2(homeA.avgXga)} / ${fmt2(awayA.avgXga)}</div></div>
         <div class="kpi"><div class="k-lbl">xG encaissés · 10</div><div class="k-val">${fmt2(h10.avgXga)} / ${fmt2(a10.avgXga)}</div></div>
+        ${h20 && a20 && h20.avgXga != null && a20.avgXga != null ? `<div class="kpi"><div class="k-lbl">xG encaissés · 20</div><div class="k-val">${fmt2(h20.avgXga)} / ${fmt2(a20.avgXga)}</div></div>` : ""}
       </div>
-      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10 matchs servent au modèle de comparaison.</p>`
+      <p class="hint">Tableau détaillé ci-dessous = 5 derniers matchs (forme récente). Les moyennes 10 et 20 matchs servent au modèle de comparaison.</p>`
     : "";
   const coverageNote = both && homeA.xgCoverage + awayA.xgCoverage === 0
     ? `<div class="err">Les xG ne sont pas publiés pour les derniers matchs de ces équipes (couverture statistique limitée). Les moyennes ci-dessous reposent uniquement sur les buts marqués/encaissés.</div>`
