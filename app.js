@@ -30,14 +30,14 @@ const COMPETITIONS = [
 const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, les 2 autres par slide horizontal
 const CACHE_PREFIX = "pf_v1_";
 const TTL = {
-  seasons: 24 * 3600e3,
-  fixtures: 10 * 60e3,              // reduced (was 5min) — lessen SofaScore calls (§anti-403)
-  teamLast: 30 * 60e3,
-  stats: 30 * 24 * 3600e3,           // un match terminé ne change plus
-  lineups: 10 * 60e3,                // reduced (was 5min)
-  odds: 2 * 60e3,                    // reduced (was 0 = no cache) — cotes cached 2 min
-  standings: 6 * 3600e3,
-  event: 30 * 60e3,
+  seasons: 24 * 3600e3,              // statique (saison en cours) — long justifié
+  fixtures: 10 * 60e3,               // données dynamiques → 10 min (uniformisé)
+  teamLast: 10 * 60e3,               // reduced (was 30min) — uniformisé 10 min
+  stats: 30 * 24 * 3600e3,           // match terminé = statique — long justifié
+  lineups: 10 * 60e3,                // données dynamiques → 10 min (uniformisé)
+  odds: 10 * 60e3,                   // reduced (was 2min) — uniformisé 10 min
+  standings: 6 * 3600e3,             // classement change lentement — long justifié
+  event: 10 * 60e3,                  // reduced (was 30min) — uniformisé 10 min
 };
 
 /* ================= État ================= */
@@ -1754,9 +1754,9 @@ function startDetailTimers() {
       el.textContent = cd ? `Coup d'envoi ${cd}` : "Le match commence…";
     }
   }, 1000);
-  /* Rafraîchissement automatique des cotes — réduit à 2 min (was 30s) pour
+  /* Rafraîchissement automatique des cotes — uniformisé à 10 min pour
      limiter les appels SofaScore ; les cotes bougent peu en quelques minutes.
-     Le cache TTL.odds (2 min) évite les refetch inutiles ; le bouton
+     Le cache TTL.odds (10 min) évite les refetch inutiles ; le bouton
      d'actualisation manuel force toujours le refresh (bypass). */
   const maybeRefresh = async () => {
     if (!$("#autoRefresh").checked || state.detailEventId !== id) return;
@@ -1767,7 +1767,7 @@ function startDetailTimers() {
     const stamp = document.querySelector("[data-odds-updated]");
     if (stamp) stamp.textContent = "actualisées à " + new Date().toLocaleTimeString("fr-FR");
   };
-  state.oddsTimer = setInterval(maybeRefresh, 120000);
+  state.oddsTimer = setInterval(maybeRefresh, 600000);
 }
 
 function updateOddsSections(before, after) {
