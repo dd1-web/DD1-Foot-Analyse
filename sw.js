@@ -1,9 +1,9 @@
-/* DD1 Foot Analyse — Service Worker PWA v18
+/* DD1 Foot Analyse — Service Worker PWA v19
    Stratégie : récupération RÉSEAU FORCÉE (cache: reload) pour les fichiers
    applicatifs afin de toujours servir le code à jour, quel que soit le cache
    HTTP du navigateur. Cache Storage en secours uniquement hors-ligne.
    Les appels API ne sont jamais cachés (temps réel). */
-const CACHE = "dd1-pwa-v18";
+const CACHE = "dd1-pwa-v19";
 const APP_FILES = new Set(["index.html", "app.js", "style.css", "manifest.webmanifest", "sw.js", "competitions.json"]);
 const ASSETS = [
   "./",

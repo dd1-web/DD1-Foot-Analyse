@@ -3970,6 +3970,8 @@ function backtestHTML(report) {
   ].filter(Boolean).join(" · ") || "—";
   const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.withBookmakers || 0}</td><td>${c.withComposition || 0}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
   const coverageHtml = rows ? `<details class="backtest-coverage"><summary>Couverture locale par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Avec books</th><th>Compositions</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
+  const fieldRows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.withAbsences || 0}</td><td>${c.with1X2 || 0}</td><td>${c.withBtts || 0}</td><td>${c.withOverUnder || 0}</td><td>${c.exploitable || 0}</td><td>${esc(c.historicalStatus || "à_analyser")}</td><td>${c.lastCollectedAt ? esc(fmtDateTime(c.lastCollectedAt)) : "—"}</td></tr>`).join("");
+  const fieldAuditHtml = fieldRows ? `<details class="backtest-field-audit"><summary>Audit des champs et de l’historique</summary><p class="hint">Compteurs locaux : absents, 1X2, BTTS, Over/Under, historique exploitable et dernière collecte. Ils ne valident ni la couverture externe ni les licences.</p><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Absents</th><th>1X2</th><th>BTTS</th><th>O/U</th><th>Exploitables</th><th>Historique</th><th>Dernière collecte</th></tr></thead><tbody>${fieldRows}</tbody></table></div></details>` : "";
   const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
   const auditHtml = backtestAuditHTML(report.predictionAudit);
   const deployment = report.deployment;
@@ -3977,7 +3979,7 @@ function backtestHTML(report) {
   const canChangeModel = deployment && recommended !== activeModelConfig();
   const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${licenceNote}`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${licenceNote}`;
   }
   const test = report.test;
   const ciText = (values, key) => values && values[key] && values[key][0] !== null
@@ -3997,6 +3999,7 @@ function backtestHTML(report) {
     ${deploymentHtml}
     ${auditHtml}
     ${coverageHtml}
+    ${fieldAuditHtml}
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
     ${backtestCompetitionHTML(test.byCompetition)}
