@@ -69,6 +69,24 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(report["status"], "insufficient_data")
         self.assertIn("reason", report)
 
+    def test_prediction_audit_identifies_temporal_anomalies(self):
+        valid = self.prediction(1)
+        late = self.prediction(2, invalid=True)
+        missing = self.prediction(3)
+        missing["consultedAt"] = None
+        audit = backtest.audit_predictions([valid, late, missing])
+        self.assertEqual(audit["total"], 3)
+        self.assertEqual(audit["valid"], 1)
+        self.assertEqual(audit["invalid"], 2)
+        self.assertEqual(audit["postKickoff"], 1)
+        self.assertEqual(audit["missingTimestamps"], 1)
+        self.assertEqual(audit["details"][0]["eventId"], 2)
+        self.assertEqual(audit["details"][0]["reasons"], ["apres_coup_envoi"])
+        self.assertEqual(audit["details"][1]["eventId"], 3)
+        self.assertEqual(audit["details"][1]["reasons"], ["consultation_manquante"])
+        report = backtest.build_backtest_report([valid, late, missing])
+        self.assertEqual(report["predictionAudit"]["invalid"], 2)
+
     def test_market_odds_after_kickoff_are_excluded(self):
         prediction = self.prediction(1)
         kickoff = prediction["kickoff"]

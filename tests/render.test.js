@@ -94,6 +94,10 @@ try {
   pf.state.detailData.lineups = null;
   const backtestHtml = pf.backtestHTML({
     status: "ok",
+    predictionAudit: {
+      total: 7, valid: 6, invalid: 1, postKickoff: 1, missingTimestamps: 0, detailsTruncated: false,
+      details: [{ eventId: 7, match: "Home vs Away", reasons: ["apres_coup_envoi"], kickoff: "2026-01-07T00:00:00+00:00", consultedAt: "2026-01-07T01:00:00+00:00" }],
+    },
     deployment: { recommendedConfig: "poisson", reason: "Gain validé sur le test" },
     train: { count: 4 },
     test: {
@@ -110,6 +114,9 @@ try {
   });
   assert(backtestHtml.includes("Premier League"));
   assert(backtestHtml.includes("Couverture locale par compétition"));
+  assert(backtestHtml.includes("Audit des prédictions"));
+  assert(backtestHtml.includes("enregistrée après le coup d’envoi"));
+  assert(backtestHtml.includes("Home vs Away"));
   assert(!backtestHtml.includes("<details open"));
   assert(backtestHtml.includes("full"));
   assert(backtestHtml.includes("Configuration active"));
@@ -128,9 +135,11 @@ try {
   assert(backtestHtml.includes("Avec books"));
   assert(backtestHtml.includes("Compositions"));
   assert(backtestHtml.includes("licences"));
-  const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
+  const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, predictionAudit: { total: 2, valid: 2, invalid: 0, postKickoff: 0, missingTimestamps: 0, details: [], detailsTruncated: false }, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
   assert(insufficientHtml.includes("Pas assez de données"));
   assert(insufficientHtml.includes("Premier League"));
+  assert(insufficientHtml.includes("Audit des prédictions"));
+  assert(!insufficientHtml.includes("<details open"));
   console.log("multi-line render tests: OK");
 } catch (err) {
   console.error(err);

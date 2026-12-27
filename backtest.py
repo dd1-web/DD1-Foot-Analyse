@@ -8,6 +8,7 @@ BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
 MIN_DEPLOY_TOTAL = 500
 MIN_DEPLOY_TEST = 150
 MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01
+AUDIT_DETAIL_LIMIT = 100
 
 
 def parse_timestamp(value):
@@ -208,6 +209,50 @@ def prepare_records(predictions):
         })
     records.sort(key=lambda record: record["kickoff"])
     return records, invalid
+
+
+def audit_predictions(predictions):
+    details = []
+    post_kickoff = 0
+    missing_timestamps = 0
+    total = 0
+    for index, prediction in enumerate(predictions or []):
+        total += 1
+        if not isinstance(prediction, dict):
+            details.append({"index": index, "reasons": ["entree_invalide"]})
+            continue
+        kickoff = parse_timestamp(prediction.get("kickoff"))
+        consulted = parse_timestamp(prediction.get("consultedAt") or prediction.get("recordedAt"))
+        reasons = []
+        if kickoff is None:
+            reasons.append("kickoff_manquant")
+        if consulted is None:
+            reasons.append("consultation_manquante")
+        if kickoff is None or consulted is None:
+            missing_timestamps += 1
+        elif consulted >= kickoff:
+            reasons.append("apres_coup_envoi")
+            post_kickoff += 1
+        if reasons:
+            home = prediction.get("home")
+            away = prediction.get("away")
+            match = f"{home} vs {away}" if home and away else (home or away or None)
+            details.append({
+                "eventId": prediction.get("eventId"),
+                "match": match,
+                "kickoff": iso_timestamp(kickoff),
+                "consultedAt": iso_timestamp(consulted),
+                "reasons": reasons,
+            })
+    return {
+        "total": total,
+        "valid": total - len(details),
+        "invalid": len(details),
+        "postKickoff": post_kickoff,
+        "missingTimestamps": missing_timestamps,
+        "details": details[:AUDIT_DETAIL_LIMIT],
+        "detailsTruncated": len(details) > AUDIT_DETAIL_LIMIT,
+    }
 
 
 def clamp_probability(value):
@@ -511,6 +556,7 @@ def coverage_report(predictions, competitions, snapshots=None):
 
 def build_backtest_report(predictions, competitions=None, snapshots=None):
     records, invalid = prepare_records(predictions)
+    prediction_audit = audit_predictions(predictions)
     coverage = coverage_report(predictions, competitions, snapshots)
     deployment = deployment_decision(records, [], "full")
     if len(records) < 4:
@@ -519,6 +565,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "reason": "Au moins 4 prédictions pré-match réglées sont nécessaires.",
             "validPredictions": len(records),
             "invalidPredictions": invalid,
+            "predictionAudit": prediction_audit,
             "coverage": coverage,
             "deployment": deployment,
         }
@@ -538,6 +585,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "reason": "Les configurations du modèle sont indisponibles sur une base commune de la période d'apprentissage.",
             "validPredictions": len(records),
             "invalidPredictions": invalid,
+            "predictionAudit": prediction_audit,
             "coverage": coverage,
             "deployment": deployment,
         }
@@ -593,6 +641,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
         "deployment": deployment,
         "validPredictions": len(records),
         "invalidPredictions": invalid,
+        "predictionAudit": prediction_audit,
         "train": {
             "count": len(train), "start": iso_timestamp(train[0]["kickoff"]), "end": iso_timestamp(train[-1]["kickoff"]),
         },
