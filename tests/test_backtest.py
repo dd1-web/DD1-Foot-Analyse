@@ -220,6 +220,48 @@ class BacktestTests(unittest.TestCase):
         decision = backtest.deployment_decision(records, test, "avecAbsents")
         self.assertEqual(decision["status"], "insufficient_data")
         self.assertEqual(decision["candidateTestMatches"], 149)
+    def test_automatic_evolution_activates_validated_candidate(self):
+        predictions = [self.prediction(day, "poisson") for day in range(1, 501)]
+        report = backtest.build_backtest_report(
+            predictions, [{"tid": 17, "name": "Premier League"}], active_config="full",
+        )
+        decision = report["autoEvolution"]
+        self.assertEqual(report["test"]["selectedConfig"], "poisson")
+        self.assertEqual(decision["status"], "validated")
+        self.assertEqual(decision["action"], "activate")
+        self.assertEqual(decision["fromConfig"], "full")
+        self.assertEqual(decision["toConfig"], "poisson")
+
+    def test_automatic_evolution_rolls_back_degraded_active_config(self):
+        predictions = [self.prediction(day, "full") for day in range(1, 501)]
+        report = backtest.build_backtest_report(
+            predictions, [{"tid": 17, "name": "Premier League"}], active_config="poisson",
+        )
+        decision = report["autoEvolution"]
+        self.assertEqual(decision["status"], "validated")
+        self.assertEqual(decision["action"], "rollback")
+        self.assertEqual(decision["fromConfig"], "poisson")
+        self.assertEqual(decision["toConfig"], "full")
+
+    def test_automatic_evolution_requires_data_and_supports_absences(self):
+        insufficient = backtest.build_backtest_report([self.prediction(1)], active_config="full")
+        self.assertEqual(insufficient["autoEvolution"]["action"], "none")
+        self.assertEqual(insufficient["autoEvolution"]["status"], "insufficient_data")
+
+        predictions = [self.prediction(day, "avecAbsents") for day in range(1, 501)]
+        activated = backtest.build_backtest_report(
+            predictions, [{"tid": 17, "name": "Premier League"}], active_config="full",
+        )
+        self.assertEqual(activated["autoEvolution"]["action"], "activate")
+        self.assertEqual(activated["autoEvolution"]["toConfig"], "avecAbsents")
+        self.assertEqual(activated["autoEvolution"]["status"], "validated")
+
+        stable = backtest.build_backtest_report(
+            predictions, [{"tid": 17, "name": "Premier League"}], active_config="avecAbsents",
+        )
+        self.assertEqual(stable["autoEvolution"]["action"], "none")
+        self.assertEqual(stable["autoEvolution"]["status"], "stable")
+        self.assertEqual(stable["autoEvolution"]["toConfig"], "avecAbsents")
 
 
 if __name__ == "__main__":

@@ -144,6 +144,29 @@ class ServerBackoffTests(unittest.TestCase):
         saved = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(saved["settings"]["activeModelConfig"], "full")
 
+    def test_bets_post_preserves_auto_evolution_settings(self):
+        history = [{"at": "2026-01-01T00:00:00Z", "from": "full", "to": "poisson"}]
+        body = json.dumps({
+            "settings": {
+                "activeModelConfig": "avecAbsents",
+                "autoEvolution": False,
+                "modelEvolution": history,
+                "activeModelValidation": {"config": "avecAbsents", "status": "validated", "at": "2026-01-01T00:00:00Z"},
+            },
+            "bets": [],
+        }).encode()
+        handler = object.__new__(self.server.Handler)
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {"Content-Length": str(len(body))}
+        handler._send = lambda *args: None
+        target = Path(self.data_dir.name) / "bets-auto-evolution.json"
+        with patch.object(self.server, "BETS_FILE", target):
+            handler.handle_bets_post()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        self.assertFalse(saved["settings"]["autoEvolution"])
+        self.assertEqual(saved["settings"]["modelEvolution"], history)
+        self.assertEqual(saved["settings"]["activeModelValidation"]["config"], "avecAbsents")
+
     def test_csv_includes_ou_line(self):
         body = self.server.bets_to_csv({"bets": [{
             "market": "ou", "line": 1.5, "selection": "over", "label": "Plus de 1,5 buts",

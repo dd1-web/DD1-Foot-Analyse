@@ -89,7 +89,7 @@ _migrate_data_files()
 BETS_FILE = DATA_DIR / "historique_bets.json"
 PREDICTIONS_FILE = DATA_DIR / "predictions.json"  # prédictions auto par fiche consultée (§13.4, §16 CdC)
 LEGACY_BETS_FILE = DATA_DIR / "bets.json"  # ancien nom, migré au démarrage
-BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125, "activeModelConfig": "full"}, "bets": []}
+BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125, "activeModelConfig": "full", "autoEvolution": True, "modelEvolution": [], "activeModelValidation": None}, "bets": []}
 
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
@@ -1015,6 +1015,13 @@ class Handler(SimpleHTTPRequestHandler):
             active_model_config = settings.get("activeModelConfig")
             if active_model_config not in backtest.CONFIGS:
                 active_model_config = "full"
+            model_evolution = settings.get("modelEvolution")
+            if not isinstance(model_evolution, list):
+                model_evolution = []
+            model_evolution = [item for item in model_evolution if isinstance(item, dict)][-50:]
+            active_model_validation = settings.get("activeModelValidation")
+            if not isinstance(active_model_validation, dict) or active_model_validation.get("config") not in backtest.CONFIGS or active_model_validation.get("status") != "validated" or not active_model_validation.get("at"):
+                active_model_validation = None
             clean = {
                 "settings": {
                     "startBankroll": float(settings.get("startBankroll", 1000)),
@@ -1023,6 +1030,9 @@ class Handler(SimpleHTTPRequestHandler):
                     "kellyFrac": min(1.0, max(0.05, float(settings.get("kellyFrac", 0.125)))),
                     "dcRho": min(0.5, max(-0.5, float(settings.get("dcRho", 0.0)))),
                     "activeModelConfig": active_model_config,
+                    "autoEvolution": settings.get("autoEvolution") is not False,
+                    "modelEvolution": model_evolution,
+                    "activeModelValidation": active_model_validation,
                 },
                 "bets": data["bets"][:5000],
             }
@@ -1042,7 +1052,17 @@ class Handler(SimpleHTTPRequestHandler):
             predictions = data.get("predictions") if isinstance(data, dict) else []
             if not isinstance(predictions, list):
                 predictions = []
-            report = backtest.build_backtest_report(predictions, COMPETITIONS_CONFIG, read_snapshots())
+            active_config = "full"
+            try:
+                bets_data = json.loads(BETS_FILE.read_text(encoding="utf-8"))
+                candidate = (bets_data.get("settings") or {}).get("activeModelConfig") if isinstance(bets_data, dict) else None
+                if candidate in backtest.CONFIGS:
+                    active_config = candidate
+            except Exception:
+                pass
+            report = backtest.build_backtest_report(
+                predictions, COMPETITIONS_CONFIG, read_snapshots(), active_config=active_config,
+            )
             self._send(200, "application/json", json.dumps(report, ensure_ascii=False).encode("utf-8"))
         except Exception as e:
             self._send(500, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
