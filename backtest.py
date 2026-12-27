@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"]
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
-MIN_DEPLOY_TOTAL = 30
-MIN_DEPLOY_TEST = 6
+MIN_DEPLOY_TOTAL = 500
+MIN_DEPLOY_TEST = 150
 MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01
 
 
