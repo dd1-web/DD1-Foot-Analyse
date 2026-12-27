@@ -274,6 +274,68 @@ class ServerBackoffTests(unittest.TestCase):
         self.assertEqual(responses[0][1]["imported"], 1)
         self.assertEqual(responses[0][1]["duplicates"], 1)
 
+    def test_predictions_csv_roundtrip_preserves_import_data(self):
+        record = self.import_record(7)
+        record.update({
+            "kickoff": 1767225600,
+            "consultedAt": "2025-12-31T23:00:00Z",
+            "competition": "Premier League",
+            "modelConfig": {"activeConfig": "full", "window": 5},
+            "modelVersion": "test-version",
+            "dataQuality": {"homeXgCoverage": 5, "awayXgCoverage": 5, "homeMatches": 5, "awayMatches": 5},
+            "composition": {"confirmed": True, "missingNames": []},
+            "absenceImpact": {"status": "not_required"},
+            "odds": {
+                "observedAt": "2025-12-31T23:00:00Z",
+                "home": 2.0,
+                "bookmakers": {"pinnacle": {"home": 2.1}},
+                "bookmakersObservedAt": "2025-12-31T23:01:00Z",
+            },
+        })
+        body = self.server.predictions_to_csv({"predictions": [record]})
+        records, errors = self.server.predictions_from_csv(body)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(records), 1)
+        parsed = records[0]
+        self.assertEqual(parsed["eventId"], 7)
+        self.assertEqual(parsed["probs"]["full"]["home"], 0.5)
+        self.assertEqual(parsed["dataQuality"]["homeMatches"], 5)
+        self.assertEqual(parsed["odds"]["bookmakers"]["pinnacle"]["home"], 2.1)
+        self.assertEqual(parsed["odds"]["bookmakersObservedAt"], "2025-12-31T23:01:00Z")
+        self.assertEqual(
+            self.server.backtest.parse_timestamp(parsed["consultedAt"]),
+            self.server.backtest.parse_timestamp(record["consultedAt"]),
+        )
+        merged, stats = self.server.merge_prediction_import([], records)
+        self.assertEqual(stats["imported"], 1)
+        self.assertEqual(len(merged), 1)
+
+    def test_predictions_csv_reports_invalid_json_cells(self):
+        body = self.server.predictions_to_csv({"predictions": [self.import_record(8)]})
+        rows = list(csv.reader(io.StringIO(body), delimiter=";"))
+        rows[1][rows[0].index("probas_modele")] = "{invalid"
+        output = io.StringIO()
+        csv.writer(output, delimiter=";").writerows(rows)
+        records, errors = self.server.predictions_from_csv(output.getvalue())
+        self.assertEqual(records, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("JSON", errors[0]["reason"])
+
+    def test_predictions_import_handler_accepts_csv(self):
+        body = self.server.predictions_to_csv({"predictions": [self.import_record(9)]}).encode()
+        handler = object.__new__(self.server.Handler)
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {"Content-Length": str(len(body)), "Content-Type": "text/csv; charset=utf-8"}
+        responses = []
+        handler._send = lambda status, content_type, payload: responses.append((status, json.loads(payload)))
+        target = Path(self.data_dir.name) / "predictions-import-csv.json"
+        with patch.object(self.server, "PREDICTIONS_FILE", target):
+            handler.handle_predictions_import()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(saved["predictions"][0]["eventId"], 9)
+        self.assertEqual(responses[0][0], 200)
+        self.assertEqual(responses[0][1]["imported"], 1)
+
     def test_odds_payload_metadata(self):
         payload = self.server.build_odds_payload("Home", "Away", "", None)
         self.assertEqual(payload["source"], "The Odds API")
