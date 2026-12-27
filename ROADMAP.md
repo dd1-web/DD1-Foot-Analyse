@@ -1,0 +1,70 @@
+# Roadmap DD1 Foot Analyse
+
+Source de référence : [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md), version 1.0 du 26 décembre 2026.
+
+Ce document suit l'avancement sans réécrire les fonctionnalités déjà implémentées. Le MVP n'est pas validé tant que les critères restants ne sont pas clos.
+
+## Déjà implémenté — ne pas refaire
+
+- Relais SofaScore, cache et backoff anti-403/429, actualisations périodiques à 10 minutes.
+- Modèle Poisson de référence, Dixon-Coles configurable, fenêtres 5/10/20 matchs, contexte domicile/extérieur, adversaires et saison.
+- Marchés 1X2, Over/Under 2,5 buts et BTTS, probabilités implicites avec retrait de la marge par normalisation.
+- Prédictions automatiques, paris paper trading, règlement, Brier, Log Loss, CLV et ablations indicatives.
+- Interface mobile/PWA, compositions et absences, comparateur multi-bookmakers, CI GitHub Actions.
+
+## Corrections de cette passe
+
+- Interdiction d'enregistrer une prédiction ou un pari après le coup d'envoi.
+- Historique des statistiques limité aux matchs antérieurs au coup d'envoi du match analysé ; pas de classement actuel utilisé pour une analyse rétrospective.
+- Les matchs passés ou en cours sont présentés comme des analyses rétrospectives, sans value pré-match.
+- Les nouvelles prédictions et les nouveaux paris pré-match contiennent la version du modèle, ses paramètres, les sources et la qualité des données.
+- Les cotes SofaScore ont une date de relevé ; le comparateur The Odds API expose sa date d'observation.
+- Les valeurs sont masquées lorsque la couverture xG ou les échantillons sont insuffisants.
+- Les textes contredisant le modèle ou les délais de collecte sont corrigés.
+
+## Matrice des critères du MVP
+
+| Critère du cahier des charges | État actuel | Travail restant |
+|---|---|---|
+| Compétitions couvertes explicitement listées | Partiel : 12 compétitions codées en dur | Rendre la liste configurable et documenter la couverture réelle |
+| Source et horodatage de chaque donnée | Partiel : métadonnées ajoutées aux nouvelles prédictions et cotes | Conserver les données brutes avec `retrieved_at`, `event_time` et version de métrique |
+| Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
+| xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
+| Probabilités 1X2, Over/Under et BTTS | Partiel : Over/Under 2,5 uniquement | Ajouter les autres lignes disponibles à partir de la distribution de scores |
+| Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
+| Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
+| Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
+| Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
+| Backtest chronologique | Non implémenté | Construire une validation train/test chronologique sans fuite temporelle |
+| Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
+| Couverture et licences documentées | Cahier des charges importé | Produire la matrice sources/compétitions/licences de la phase 0 |
+
+## Prochaines phases de la roadmap
+
+### Phase 0 — Audit des données
+
+Produire la matrice des sources, compétitions, champs disponibles, horodatages et licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
+
+### Phase 1 — Prototype statistique gratuit
+
+La base Poisson et les fiches de match existent. Le travail restant est l'import historique reproductible et la conservation des instantanés de données.
+
+### Phase 2 — Ajustements
+
+Les ajustements existants sont conservés. Leur apport doit être validé hors échantillon avant d'ajouter de nouvelles variables.
+
+### Phase 3 — Cotes et value
+
+La détection de value existe pour les marchés couverts. Restent à faire : autres lignes Over/Under, traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
+
+### Phase 4 — Backtesting sérieux
+
+Le suivi des prédictions réglées n'est pas un backtest chronologique. Cette phase reste à construire avant toute conclusion de performance.
+
+### Phase 5 — Automatisation globale
+
+Les relevés backend périodiques existent. Le tableau de bord global autonome, les alertes de compositions et les exclusions automatiques restent à développer.
+
+### Phase 6 — Fournisseur payant
+
+Non engagé. Aucune décision d'abonnement sans amélioration mesurée, couverture suffisante et droits d'utilisation acceptables.

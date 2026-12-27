@@ -49,8 +49,8 @@ const state = {
   oddsByEvent: new Map(),      // id -> cotes parsées SofaScore (mémoire)
   booksByEvent: new Map(),     // id -> multi-books The Odds API
   formByTeam: new Map(),       // teamId -> "VVNDV" (5 derniers, mémoire)
-  xgByTeam: new Map(),         // teamId -> analyse complète (mémoire)
-  xgAllByTeam: new Map(),      // teamId -> rows complètes (~30 matchs) pour la référence saison (§5 CdC)
+  xgByTeam: new Map(),         // teamId_window_target -> analyse complète (mémoire)
+  xgAllByTeam: new Map(),      // teamId_target -> rows antérieures à la date de référence
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
@@ -97,6 +97,21 @@ const fmt2 = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—"
 const fmt1 = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—" : n.toFixed(1).replace(".", ",");
 const pct = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—" : Math.round(n * 100) + " %";
 
+function isPreMatchEvent(ev, now = Date.now()) {
+  const kickoff = Number(ev && ev.startTimestamp);
+  const status = ev && ev.status && ev.status.type;
+  return Number.isFinite(kickoff) && kickoff > 0 && kickoff * 1000 > now && status !== "finished" && status !== "inprogress";
+}
+
+function finishedEventsBefore(events, kickoff = null) {
+  const limit = Number(kickoff);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  return (Array.isArray(events) ? events : []).filter(ev => {
+    const ts = Number(ev && ev.startTimestamp);
+    return ev && ev.status && ev.status.type === "finished" && Number.isFinite(ts) && (!hasLimit || ts < limit);
+  });
+}
+
 function initials(name) {
   return (name || "?").split(/[\s.-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
 }
@@ -119,6 +134,10 @@ const startOfDay = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return 
 const dayKey = ts => { const d = new Date(ts * 1000); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
 const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 const fmtDate = ts => new Date(ts * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+function fmtDateTime(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "date inconnue" : d.toLocaleString("fr-FR");
+}
 function countdown(ts) {
   const diff = ts * 1000 - Date.now();
   if (diff <= 0) return null;
@@ -140,6 +159,15 @@ function cacheGet(key, ttlMs) {
 }
 function cacheSet(key, v) {
   try { localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), v })); } catch (_) { /* quota plein : on ignore */ }
+}
+function cacheTimestamp(key) {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return null;
+    const { t } = JSON.parse(raw);
+    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  } catch (_) { return null; }
 }
 
 /* ---------- Concurrence limitée + déduplication ---------- */
@@ -353,8 +381,16 @@ function bestCandidate(cands) {
   return cands.reduce((a, b) => (b.edge > a.edge ? b : a), cands[0]);
 }
 
-function verdictBanner(cands) {
-  const sub = "Estimation issue uniquement des xG des 5 derniers matchs : ce n'est pas une garantie. Les cotes évoluent — revérifiez-les chez votre bookmaker avant de parier.";
+function hasSufficientData(quality) {
+  if (!quality) return true;
+  return (quality.coverage || 0) >= 0.5 && Math.min(quality.nHome || 0, quality.nAway || 0) >= 5;
+}
+
+function verdictBanner(cands, quality = null) {
+  const sub = "Estimation probabiliste à partir des xG SofaScore et d'hypothèses de pondération (fenêtre 5/10/20 selon disponibilité), à valider par backtesting. Ce n'est pas une garantie : revérifiez les cotes avant de parier.";
+  if (quality && !hasSufficientData(quality)) {
+    return `<div class="verdict neutral"><b class="v-title">Données insuffisantes</b><br>Aucune value n’est affichée : la couverture xG ou la taille des échantillons est trop faible pour une estimation fiable.</div>`;
+  }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const kFrac = (betsData.settings && betsData.settings.kellyFrac) || 0.125;
   const kLabel = ({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8";
@@ -396,11 +432,22 @@ function verdictBanner(cands) {
 
 /* Valeur calculable sans réseau (analyses déjà en cache, ex. après une visite du détail) */
 function cachedValueFor(ev) {
-  const ha = state.xgByTeam.get(ev.homeTeam.id);
-  const aa = state.xgByTeam.get(ev.awayTeam.id);
+  if (!isPreMatchEvent(ev)) return null;
+  const targetKey = String(ev.startTimestamp);
+  const ha = state.xgByTeam.get(`${ev.homeTeam.id}_5_${targetKey}`) || state.xgByTeam.get(`${ev.homeTeam.id}_5_current`);
+  const aa = state.xgByTeam.get(`${ev.awayTeam.id}_5_${targetKey}`) || state.xgByTeam.get(`${ev.awayTeam.id}_5_current`);
   const o = state.oddsByEvent.get(ev.id);
   if (!ha || !aa || !o) return null;
-  const lam = lambdasFor(ha, aa);
+  const quality = {
+    coverage: Math.min(
+      (ha.xgCoverage || 0) / Math.max(1, ha.n || (ha.rows || []).length),
+      (aa.xgCoverage || 0) / Math.max(1, aa.n || (aa.rows || []).length),
+    ),
+    nHome: ha.n || 0,
+    nAway: aa.n || 0,
+  };
+  if (!hasSufficientData(quality)) return null;
+  const lam = lambdasFor(ha, aa, { useWeighted: true });
   if (!lam) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const cands = modelCandidates(ev, poissonModel(lam.home, lam.away, currentRho()), o)
@@ -465,6 +512,45 @@ const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
 const PRED_ISSUES = ["home", "draw", "away", "over25", "btts"];
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
+const MODEL_VERSION = "xg-poisson-1.0";
+
+function modelConfigForRecord() {
+  const rho = currentRho();
+  return {
+    window: 5,
+    weighted: true,
+    seasonWeight: 0.25,
+    homeAdv: 1.08,
+    recentDecay: 0.85,
+    opponentStrength: true,
+    venueMin: 3,
+    dixonRho: rho,
+    duelDixonRho: rho || -0.1,
+    ablations: {
+      sansSaison: { seasonWeight: 0 },
+      sansPondération: { weighted: false },
+    },
+  };
+}
+
+function dataSourcesForRecord() {
+  return { statistics: "SofaScore", standings: "SofaScore", odds: "SofaScore" };
+}
+
+function oddsSnapshotForEvent(eventId, observedAt = new Date().toISOString()) {
+  const o = state.oddsByEvent.get(eventId);
+  if (!o) return null;
+  return {
+    source: o.source || "SofaScore",
+    collectedAt: o.collectedAt || null,
+    observedAt,
+    home: o.home,
+    draw: o.draw,
+    away: o.away,
+    ou25: o.ou25 ? { Over: o.ou25.Over ?? null, Under: o.ou25.Under ?? null } : null,
+    btts: o.btts ? { Yes: o.btts.Yes ?? null, No: o.btts.No ?? null } : null,
+  };
+}
 
 function normalizePredictionsData(d) {
   return { predictions: (d && Array.isArray(d.predictions)) ? d.predictions.filter(p => p && typeof p === "object") : [] };
@@ -511,19 +597,31 @@ function predictionProbsFor(d) {
   };
 }
 
-/* Enregistre automatiquement la prédiction d'un match dont la fiche est
-   consultée (loadDetail), si pas déjà enregistré. Fire-and-forget. */
+/* Enregistre automatiquement une prédiction pré-match lorsqu'une fiche est
+   consultée, si pas déjà enregistrée. Fire-and-forget. */
 async function recordPredictionForEvent(d) {
   try {
     if (!d || !d.ev || !d.homeAnalysis || !d.awayAnalysis) return;
     const ev = d.ev;
+    if (!isPreMatchEvent(ev)) return;
     if (predictionsData.predictions.some(p => String(p.eventId) === String(ev.id))) return;
     const probs = predictionProbsFor(d);
     if (!probs) return;
+    const recordedAt = new Date().toISOString();
     predictionsData.predictions.push({
-      eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: new Date().toISOString(),
+      eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: recordedAt, recordedAt,
       home: ev.homeTeam.name, away: ev.awayTeam.name,
       probs, settled: false,
+      modelVersion: MODEL_VERSION,
+      modelConfig: modelConfigForRecord(),
+      dataSources: dataSourcesForRecord(),
+      dataQuality: {
+        homeXgCoverage: d.homeAnalysis.xgCoverage || 0,
+        awayXgCoverage: d.awayAnalysis.xgCoverage || 0,
+        homeMatches: d.homeAnalysis.n || 0,
+        awayMatches: d.awayAnalysis.n || 0,
+      },
+      odds: oddsSnapshotForEvent(ev.id, recordedAt),
     });
     await savePredictions();
   } catch (_) { /* silencieux */ }
@@ -1212,16 +1310,20 @@ function seasonStartYear(ts) {
   return m >= 6 ? y : y - 1;
 }
 
-async function analyzeTeamLast5(teamId, count) {
+async function analyzeTeamLast5(teamId, count, beforeTs = null) {
   const n = count ?? state.xgCount;
-  const cacheKey = teamId + "_" + n;
+  const target = Number(beforeTs);
+  const hasTarget = Number.isFinite(target) && target > 0;
+  const targetKey = hasTarget ? String(target) : "current";
+  const cacheKey = `${teamId}_${n}_${targetKey}`;
+  const allKey = `${teamId}_${targetKey}`;
   if (state.xgByTeam.has(cacheKey)) return state.xgByTeam.get(cacheKey);
   const data = await fetchJSON(`${API}/team/${teamId}/events/last/0`, { ttl: TTL.teamLast });
-  const allFinished = (data.events || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp); // l'API renvoie les ~30 derniers par ordre croissant : on inverse avant de prendre les plus récents
+  const allFinished = finishedEventsBefore(data.events, hasTarget ? target : null).sort((a, b) => b.startTimestamp - a.startTimestamp);
+  const historical = hasTarget && target * 1000 <= Date.now();
   const finished = allFinished.slice(0, n);
-  /* Rows complètes (jusqu'à ~30 matchs) mises en cache par équipe pour réutiliser
-     entre les fenêtres 5/10/20 et pour la référence saison en cours (§5 CdC). */
-  if (!state.xgAllByTeam.has(teamId)) {
+  /* Rows complètes (jusqu'à ~30 matchs) mises en cache par équipe et par date de référence. */
+  if (!state.xgAllByTeam.has(allKey)) {
     const allRows = [];
     await Promise.all(allFinished.map(async ev => {
       const isHome = ev.homeTeam.id === teamId;
@@ -1260,9 +1362,9 @@ async function analyzeTeamLast5(teamId, count) {
       });
     }));
     allRows.sort((a, b) => b.date - a.date); // plus récent d'abord
-    state.xgAllByTeam.set(teamId, allRows);
+    state.xgAllByTeam.set(allKey, allRows);
   }
-  const allRows = state.xgAllByTeam.get(teamId) || [];
+  const allRows = state.xgAllByTeam.get(allKey) || [];
   const rows = allRows.slice(0, n);
 
   /* Force adverse : position au classement de l'adversaire, convertie en facteur
@@ -1270,7 +1372,7 @@ async function analyzeTeamLast5(teamId, count) {
      Sert à contextualiser les stats récentes selon la qualité des adversaires (§5 CdC). */
   await Promise.all(allRows.map(async r => {
     r.oppStrength = null;
-    if (!r.oppId || !r.oppTid) return;
+    if (historical || !r.oppId || !r.oppTid) return;
     try {
       const posMap = await loadStandingsPositions(r.oppTid);
       if (!posMap) return;
@@ -1305,7 +1407,7 @@ async function analyzeTeamLast5(teamId, count) {
   /* Référence saison en cours (§5 CdC) : moyennes sur les matchs de la saison
      en cours parmi ceux récupérés (jusqu'à ~30). La pondération saisonnière
      est une hypothèse de départ à valider par backtesting (§5 CdC). */
-  const refSeason = seasonStartYear(Math.floor(Date.now() / 1000));
+  const refSeason = seasonStartYear(hasTarget ? target : Math.floor(Date.now() / 1000));
   const seasonRows = allRows.filter(r => seasonStartYear(r.date) === refSeason);
   const seasonAvg = key => {
     const vals = seasonRows.map(r => r[key]).filter(v => v !== null && v !== undefined);
@@ -1343,6 +1445,8 @@ async function analyzeTeamLast5(teamId, count) {
   const analysis = {
     rows,
     n: rows.length,
+    targetKickoff: hasTarget ? target : null,
+    historical,
     seasonN: seasonRows.length,
     seasonAvgXgf: seasonAvg("xgf"), seasonAvgXga: seasonAvg("xga"),
     seasonWAvgXgf: seasonWeightedAvg("xgf"), seasonWAvgXga: seasonWeightedAvg("xga"),
@@ -1394,9 +1498,9 @@ async function loadStandingsPositions(tid) {
 /* Tendance cartons de l'arbitre : jaunes/rouges donnés aux équipes À DOMICILE
    vs À L'EXTÉRIEUR sur ses derniers matchs arbitrés (certains arbitres
    sanctionnent nettement plus l'équipe extérieure). */
-async function loadRefereeCardSplit(refId) {
+async function loadRefereeCardSplit(refId, beforeTs = null) {
   const data = await fetchJSON(`${API}/referee/${refId}/events/last/0`, { ttl: TTL.standings });
-  const evs = ((data && data.events) || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 15);
+  const evs = finishedEventsBefore(data && data.events, beforeTs).sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 15);
   const res = { home: { yellow: 0, red: 0, matches: 0 }, away: { yellow: 0, red: 0, matches: 0 } };
   await Promise.all(evs.map(async e => {
     try {
@@ -1499,12 +1603,17 @@ function weatherSectionHTML(ev, w) {
   </section>`;
 }
 
-/* ================= Cotes (une source, rafraîchissement temps réel) ================= */
+/* ================= Cotes du marché (actualisation périodique) ================= */
 async function refreshOddsFor(eventId, bypassCache = false) {
   try {
-    const data = await fetchJSON(`${API}/event/${eventId}/odds/1/all`, { ttl: TTL.odds, bypass: bypassCache });
+    const url = `${API}/event/${eventId}/odds/1/all`;
+    const data = await fetchJSON(url, { ttl: TTL.odds, bypass: bypassCache });
     const parsed = parseOdds(data);
-    if (parsed) state.oddsByEvent.set(eventId, parsed);
+    if (parsed) {
+      parsed.source = "SofaScore";
+      parsed.collectedAt = cacheTimestamp(url) || new Date().toISOString();
+      state.oddsByEvent.set(eventId, parsed);
+    }
     return parsed;
   } catch (_) { return null; }
 }
@@ -1570,17 +1679,18 @@ function booksSectionHTML(ev) {
     if (pinOdd && frOdd && pinOdd > 1) {
       const pinImpl = 1 / pinOdd;
       const frImpl = 1 / frOdd;
-      // rough: if FR odds higher than Pin, value vs sharp
+      // Écart de prix uniquement ; ce n'est pas une value du modèle.
       const edge = frOdd / pinOdd - 1;
       if (edge >= 0.03) {
-        edgeLines.push(`<div class="edge-vs-pin">Valeur vs Pinnacle sur <b>${lbl}</b> : ${frBook} ${fmt(frOdd)} vs Pin ${fmt(pinOdd)} (+${(edge * 100).toFixed(1)} %)</div>`);
+        edgeLines.push(`<div class="edge-vs-pin">Écart de cotes vs Pinnacle (hors modèle) sur <b>${lbl}</b> : ${frBook} ${fmt(frOdd)} vs Pin ${fmt(pinOdd)} (+${(edge * 100).toFixed(1)} %)</div>`);
       }
     }
   }
   const quota = b.quota || {};
+  const observed = b.observed_at ? ` · observée ${esc(fmtDateTime(b.observed_at))}` : "";
   return `<section class="section" data-books-box>
     <h3>Comparateur multi-books <span class="sub">Winamax · Unibet · Betclic · PMU · Pinnacle</span></h3>
-    <p class="hint">Meilleure cote FR marquée ★. Pinnacle = référence sharp. Cache serveur ~7 min pour préserver le quota (500 crédits/mois).</p>
+    <p class="hint">Meilleure cote FR marquée ★. Pinnacle = référence sharp. Cache serveur 10 min pour préserver le quota${observed}.</p>
     ${edgeLines.join("")}
     <div class="table-wrap"><table class="books-table">
       <thead><tr><th>Book</th><th>1</th><th>N</th><th>2</th><th>Over</th><th>Under</th></tr></thead>
@@ -1625,20 +1735,27 @@ function stopDetailTimers() {
 }
 
 async function loadDetail(id, baseEvent) {
-  const tid = baseEvent ? compIdOf(baseEvent) : null;
+  if (!baseEvent) {
+    const content = $("#detailContent");
+    if (content) content.innerHTML = `<div class="section"><div class="err">Match introuvable.</div></div>`;
+    return;
+  }
+  const targetKickoff = Number(baseEvent.startTimestamp);
+  const isPast = Number.isFinite(targetKickoff) && targetKickoff * 1000 <= Date.now();
+  const tid = compIdOf(baseEvent);
   const [eventRes, lineupsRes, h2hRes, home5Res, away5Res, home10Res, away10Res, home20Res, away20Res, oddsRes, booksRes, posRes] = await Promise.allSettled([
     fetchJSON(`${API}/event/${id}`, { ttl: TTL.event }),
     fetchJSON(`${API}/event/${id}/lineups`, { ttl: TTL.lineups }),
     fetchJSON(`${API}/event/${id}/h2h`, { ttl: 6 * 3600e3 }),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 5); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 5); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 10); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 10); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 20); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 20); })(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 5, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 5, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 10, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 10, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 20, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 20, targetKickoff))(),
     refreshOddsFor(id, false),
     (async () => { try { return await fetchBooksOdds(baseEvent, false); } catch (_) { return null; } })(),
-    tid ? loadStandingsPositions(tid) : Promise.resolve(null),
+    tid && !isPast ? loadStandingsPositions(tid) : Promise.resolve(null),
   ]);
 
   const eventData = eventRes.status === "fulfilled" ? eventRes.value : null;
@@ -1669,7 +1786,7 @@ async function loadDetail(id, baseEvent) {
   };
   state.detailData.refCards = null;
   if (ev.referee && ev.referee.id) {
-    try { state.detailData.refCards = await loadRefereeCardSplit(ev.referee.id); } catch (_) {}
+    try { state.detailData.refCards = await loadRefereeCardSplit(ev.referee.id, ev.startTimestamp); } catch (_) {}
   }
   if (state.detailEventId !== id) return; // l'utilisateur a fermé entre-temps
   renderDetail();
@@ -1770,7 +1887,7 @@ function startDetailTimers() {
     if (!after || state.detailEventId !== id) return;
     updateOddsSections(before, after);
     const stamp = document.querySelector("[data-odds-updated]");
-    if (stamp) stamp.textContent = "actualisées à " + new Date().toLocaleTimeString("fr-FR");
+    if (stamp) stamp.textContent = `SofaScore · relevée ${fmtDateTime(after.collectedAt)} · actualisation 10 min`;
   };
   state.oddsTimer = setInterval(maybeRefresh, REFRESH_INTERVAL);
 }
@@ -1818,7 +1935,7 @@ function oddValueClass(edge, minEdge) {
 
 function oddsSectionHTML(ev, homeA, awayA) {
   const o = state.oddsByEvent.get(ev.id);
-  const stamp = `<span class="sub" data-odds-updated>${o ? "flux temps réel · maj manuelle possible" : ""}</span>`;
+  const stamp = `<span class="sub" data-odds-updated>${o ? `SofaScore · relevée ${esc(fmtDateTime(o.collectedAt))} · actualisation 10 min` : ""}</span>`;
   if (!o) {
     return `<div class="section" data-odds-box><h3>Cotes <span class="sub">source unique indicative</span></h3>
       <p class="hint">Les cotes de ce match ne sont pas encore disponibles dans le flux.</p></div>`;
@@ -1827,7 +1944,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
   /* Code couleur : compare le modèle xG aux cotes du marché.
      Vert = value (modèle > marché), Rouge = à éviter (modèle < marché). */
   let modelEdges = { home: null, draw: null, away: null };
-  if (homeA && awayA) {
+  if (isPreMatchEvent(ev) && homeA && awayA) {
     try {
       const lam = lambdasFor(homeA, awayA);
       if (lam) {
@@ -1861,30 +1978,30 @@ function oddsSectionHTML(ev, homeA, awayA) {
     : "";
 
   return `<section class="section" data-odds-box>
-    <h3>Cotes en temps réel ${stamp}</h3>
+    <h3>Cotes du marché ${stamp}</h3>
     <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 10 min si « Cotes live » activé.</p>
     <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
       <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
         <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
-        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Plus efficient que les bookmakers — sert de référence « cote juste ».</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Elle sert de référence de marché, pas de garantie de profit.</p>
         <p style="margin-bottom:0"><b style="color:var(--txt)">Value</b> = quand le modèle xG donne une proba supérieure au marché. Cote verte = le bookmaker paie plus que la vraie probabilité.</p>
       </div>
     </details>
     <div class="odds-grid">
-      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
-      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
-      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
+      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home && isPreMatchEvent(ev) ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
+      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw && isPreMatchEvent(ev) ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
+      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away && isPreMatchEvent(ev) ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
     </div>
     ${polyHTML}
     ${probBar}
     <div class="odds-row2">
       <div class="market-box"><div class="m-title">Plus / moins de 2,5 buts</div>
-        ${mline("Plus de 2,5", o.ou25 && o.ou25["Over"], o.change["ou_Over"] || 0, o.ou25 && o.ou25.Over ? recAttrs("over25", "over", "Plus de 2,5 buts", o.ou25.Over, null, null) : null)}
-        ${mline("Moins de 2,5", o.ou25 && o.ou25["Under"], o.change["ou_Under"] || 0, o.ou25 && o.ou25.Under ? recAttrs("over25", "under", "Moins de 2,5 buts", o.ou25.Under, null, null) : null)}
+        ${mline("Plus de 2,5", o.ou25 && o.ou25["Over"], o.change["ou_Over"] || 0, o.ou25 && o.ou25.Over && isPreMatchEvent(ev) ? recAttrs("over25", "over", "Plus de 2,5 buts", o.ou25.Over, null, null) : null)}
+        ${mline("Moins de 2,5", o.ou25 && o.ou25["Under"], o.change["ou_Under"] || 0, o.ou25 && o.ou25.Under && isPreMatchEvent(ev) ? recAttrs("over25", "under", "Moins de 2,5 buts", o.ou25.Under, null, null) : null)}
       </div>
       <div class="market-box"><div class="m-title">Les deux équipes marquent</div>
-        ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
-        ${mline("Non", o.btts && o.btts["No"], o.change["btts_No"] || 0, o.btts && o.btts.No ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
+        ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes && isPreMatchEvent(ev) ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
+        ${mline("Non", o.btts && o.btts["No"], o.change["btts_No"] || 0, o.btts && o.btts.No && isPreMatchEvent(ev) ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
       </div>
     </div>
     ${o.dc ? `<div class="market-box" style="margin-top:8px"><div class="m-title">Double chance</div>
@@ -1947,6 +2064,7 @@ function buildOneModel(ev, homeA, awayA, label, opts) {
 }
 
 function modelSectionHTML(ev, homeA, awayA) {
+  const preMatch = isPreMatchEvent(ev);
   /* Rétrocompat : homeA/awayA = 5 matchs. On utilise aussi les analyses 10 et 20 si présentes. */
   const d = state.detailData || {};
   const h5 = d.homeAnalysis5 || homeA;
@@ -1961,6 +2079,8 @@ function modelSectionHTML(ev, homeA, awayA) {
   const m20 = buildOneModel(ev, h20, a20, "20 matchs", { useWeighted: true, homeAdv: 1.08 });
 
   const models = [m5, m10, m20].filter(Boolean);
+  const primary = models[0] || null;
+  const primaryQuality = primary ? { coverage: primary.coverage, nHome: primary.nHome, nAway: primary.nAway } : null;
   if (!models.length) {
     return `<section class="section" data-model-box><h3>Modèle de probabilités</h3>
       <div class="err">xG insuffisants pour construire le modèle (données non disponibles pour ces équipes).</div></section>`;
@@ -1978,7 +2098,7 @@ function modelSectionHTML(ev, homeA, awayA) {
     return `<span class="${cls}">${e >= 0 ? "+" : ""}${(e * 100).toFixed(1).replace(".", ",")} %</span>`;
   };
   const bar = p => `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
-  const rec = (market, sel, label, dec, p, f) => dec ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null) : null;
+  const rec = (market, sel, label, dec, p, f) => dec && preMatch && hasSufficientData(primaryQuality) ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null) : null;
 
   /* Accord / désaccord entre les fenêtres disponibles */
   let agreeNote = "";
@@ -2004,8 +2124,9 @@ function modelSectionHTML(ev, homeA, awayA) {
   }
 
   /* Verdict : on privilégie le modèle 5 (récent), sinon 10, sinon 20 */
-  const primary = m5 || m10 || m20;
-  const verdict = verdictBanner(modelCandidates(ev, primary.model, o));
+  const verdict = preMatch
+    ? verdictBanner(modelCandidates(ev, primary.model, o), primaryQuality)
+    : `<div class="verdict neutral"><b class="v-title">Analyse rétrospective</b><br>Ce match est passé ou en cours : aucune prédiction pré-match n’est enregistrée et aucune value n’est affichée.</div>`;
 
   const covLabel = (m) => {
     if (!m) return "";
@@ -2068,8 +2189,8 @@ function modelSectionHTML(ev, homeA, awayA) {
     let level, cls;
     if (cov >= 0.8 && nMin >= 10) { level = "haute"; cls = "pnl-pos"; }
     else if (cov >= 0.5 && nMin >= 5) { level = "moyenne"; cls = ""; }
-    else { level = "faible"; cls = "pnl-neg"; }
-    return ` <span class="sub" title="Confiance estimée (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — une value avec confiance faible est fragile">· Confiance <b class="${cls}">${level}</b></span>`;
+    else { level = "insuffisante"; cls = "pnl-neg"; }
+    return ` <span class="sub" title="Qualité des données (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — aucune value si les données sont insuffisantes">· Données <b class="${cls}">${level}</b></span>`;
   })();
 
   return `<section class="section" data-model-box>
@@ -2417,13 +2538,20 @@ function openRecordModal(ds) {
   const d = state.detailData;
   if (!d) return;
   const ev = d.ev;
+  if (!isPreMatchEvent(ev)) {
+    recordDraft = null;
+    showToast("Les paris pré-match ne sont plus modifiables après le coup d’envoi");
+    return;
+  }
   let prob = num(ds.prob);
   if (prob === null) prob = modelProbFor(ds.market, ds.sel);
   const edge = num(ds.edge);
   const dual = dualModelProbsFor(d, ds.market, ds.sel);
   recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge,
     probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson",
-    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération };
+    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération,
+    modelVersion: MODEL_VERSION, modelConfig: modelConfigForRecord(),
+    dataSources: dataSourcesForRecord(), odds: oddsSnapshotForEvent(ev.id), initialOdd: num(ds.odd) };
   $("#betModalMatch").textContent = `${ev.homeTeam.name} vs ${ev.awayTeam.name} · ${fmtDate(ev.startTimestamp)} ${fmtTime(ev.startTimestamp)}`;
   $("#betSelLabel").textContent = ds.label || ds.sel;
   const fairP = (prob !== null && edge !== null) ? prob - edge : null;
@@ -2455,7 +2583,10 @@ async function saveRecordedBet() {
   const odd = num($("#betOddInput").value), stake = num($("#betStakeInput").value);
   if (!odd || odd <= 1 || !stake || stake <= 0) { showToast("Cote et mise invalides"); return; }
   const ev = d.ev;
+  if (!isPreMatchEvent(ev)) { showToast("Impossible d’enregistrer un pari après le coup d’envoi"); return; }
   const meta = compMetaOf(ev);
+  const createdAt = new Date().toISOString();
+  const oddFromSource = recordDraft.initialOdd === odd && recordDraft.odds;
   betsData.bets.push({
     id: "b" + Date.now(), eventId: ev.id,
     match: `${ev.homeTeam.name} vs ${ev.awayTeam.name}`,
@@ -2466,9 +2597,15 @@ async function saveRecordedBet() {
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
     probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
     modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? "poisson" : null),
+    modelVersion: recordDraft.modelVersion || MODEL_VERSION,
+    modelConfig: recordDraft.modelConfig || null,
+    dataSources: recordDraft.dataSources || dataSourcesForRecord(),
+    odds: oddFromSource ? recordDraft.odds : null,
+    oddSource: oddFromSource ? (recordDraft.odds.source || "SofaScore") : "manual",
+    oddObservedAt: oddFromSource ? recordDraft.odds.observedAt : createdAt,
     source: recordDraft.prob !== null ? "model" : "manual",
     status: "open", pnl: null, finalScore: null,
-    createdAt: new Date().toISOString(),
+    createdAt,
   });
   await saveBetsData();
   $("#betModal").hidden = true;
@@ -2940,7 +3077,7 @@ function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData };
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

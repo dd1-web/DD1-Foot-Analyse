@@ -98,6 +98,12 @@ class ServerBackoffTests(unittest.TestCase):
         self.assertEqual(body, b'{"ok":true}')
         self.assertNotIn(key, self.server._UPSTREAM_BACKOFF)
 
+    def test_odds_payload_metadata(self):
+        payload = self.server.build_odds_payload("Home", "Away", "", None)
+        self.assertEqual(payload["source"], "The Odds API")
+        self.assertIn("observed_at", payload)
+        self.assertTrue(payload["observed_at"])
+
 
 if __name__ == "__main__":
     unittest.main()

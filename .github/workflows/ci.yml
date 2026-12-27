@@ -31,6 +31,8 @@ jobs:
           bash -n install.sh
           bash -n lancer.sh
       - name: Client regression tests
-        run: node tests/fetch_json.test.js
+        run: |
+          node tests/fetch_json.test.js
+          node tests/temporal.test.js
       - name: Server regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'

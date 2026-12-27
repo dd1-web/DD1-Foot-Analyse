@@ -1,8 +1,9 @@
 # DD1 Foot Analyse
 
 Application mobile d'aide à la décision pour paris sportifs football.
-Basée sur l'analyse des **5 derniers matchs** (xG, grosses occasions, absents)
-et la comparaison avec les cotes des bookmakers.
+Basée sur l'analyse des **5, 10 et 20 derniers matchs** (xG, grosses occasions, absents)
+et la comparaison avec les cotes des bookmakers. Le [`cahier des charges`](CAHIER_DES_CHARGES.md)
+et la [`roadmap d'avancement`](ROADMAP.md) font foi pour les limites du MVP.
 
 ## Installation rapide (Termux)
 
@@ -36,13 +37,13 @@ Un simple toucher lance l'app et ouvre le navigateur.
 
 ## Fonctionnalités
 
-- **Matchs sur 5 jours** : 12 compétitions (Top 5 + coupes d'Europe)
-- **Cotes temps réel** : 1X2, BTTS, Over/Under 2.5, double chance
+- **Matchs sur 5 jours** : 12 compétitions européennes suivies
+- **Cotes du marché actualisées toutes les 10 min** : 1X2, BTTS, Over/Under 2.5, double chance
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
-- **Modèle xG** : probabilités de Poisson-based avec verdict « valeur / pas de valeur »
-- **Gestion de bankroll** : paper trading, PnL, ROI, calibration du modèle
-- **Météo au stade** : impact possible sur le jeu
-- **Absents et compositions** : informations en temps réel
+- **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
+- **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
+- **Météo au stade** : contexte indicatif
+- **Absents et compositions** : informations collectées périodiquement
 
 ## Configuration
 
@@ -63,6 +64,10 @@ l'app : **Mes paris → Comparateur de cotes**.
 - **Unibet/Kambi** : cotes Unibet Belgique (backend)
 - **Polymarket** : probabilités de marché (backend)
 - **Open-Meteo** : météo (sans clé)
+
+L'accès public d'une source ne vaut pas autorisation de redistribution. Les sources envisagées,
+leurs limites et les droits à vérifier sont listés dans le [`cahier des charges`](CAHIER_DES_CHARGES.md).
+Le suivi des prédictions réglées est indicatif et ne remplace pas le backtest chronologique de la phase 4.
 
 ## Avertissement
 

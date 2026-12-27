@@ -1,9 +1,8 @@
 # DD1 Foot Analyse — dossier de reconstruction
 
-Ce document décrit **intégralement** l'application telle qu'elle existe, pour pouvoir la
-reconstruire à l'identique (autre téléphone, autre IA, autre session) **sans avoir à
-réécrire un énorme prompt**. La section 1 est un prompt prêt à copier-coller ; les sections
-suivantes sont la spécification détaillée de référence.
+Ce document est une **spécification historique** de reconstruction. Certains passages ne
+décrivent plus l'interface actuelle. Pour l'état réel et les priorités, suivre
+[`ROADMAP.md`](ROADMAP.md) ; le [`cahier des charges`](CAHIER_DES_CHARGES.md) fait foi pour le MVP.
 
 ---
 
@@ -319,6 +318,9 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
       "prob": 0.55 | null,          // proba modèle au moment du pari
       "edge": 0.07 | null,          // écart modèle−marché (fraction)
       "source": "model" | "manual",
+      "modelVersion": "xg-poisson-1.0", "modelConfig": { "window": 5, "seasonWeight": 0.25 },
+      "dataSources": { "statistics": "SofaScore", "standings": "SofaScore", "odds": "SofaScore" },
+      "oddSource": "SofaScore" | "manual", "oddObservedAt": ISO UTC,
       "status": "open"|"win"|"loss", "pnl": 23.00 | null,
       "finalScore": "3–1" | null, "settledAt": ISO | null,
       "closingOdd": 2.00 | null, "clvPct": 7.5 | null,
@@ -332,6 +334,13 @@ Règlement automatique (`settleOpenBets`) : interroge le détail de l'événemen
 `−mise` si perdu ; récupère la clôture via `/api/closing` et calcule le CLV. Bankroll
 courante = `startBankroll + Σ PnL réglés`. Le fichier est lu/écrit en entier à chaque
 changement (simple, suffisant pour un usage personnel) + miroir localStorage en secours.
+
+### `predictions.json`
+
+Seules les prédictions dont le coup d'envoi est encore à venir sont enregistrées. Chaque
+nouvelle entrée conserve `consultedAt`/`recordedAt`, `kickoff`, `modelVersion`,
+`modelConfig`, `dataSources`, `dataQuality` et l'instantané `odds` avec ses dates de
+relevé et d'observation. Les analyses rétrospectives ne créent pas de prédiction.
 
 ### Export CSV (`GET /api/bets/export.csv`)
 BOM UTF-8, séparateur `;`, décimales à la française (`2,15`), tri par `createdAt`.

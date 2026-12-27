@@ -360,6 +360,8 @@ def build_odds_payload(home, away, commence_iso, sport_key):
         "best": best,
         "pinnacle": pin,
         "quota": dict(_odds_quota),
+        "source": "The Odds API",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
