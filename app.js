@@ -73,6 +73,8 @@ const state = {
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   backtestReport: null,
+  activeModelConfig: "full",
+  modelNoticeSeen: "",
   dayOffset: 0,
   leagueFilter: "all",
   search: "",
@@ -557,10 +559,10 @@ function cachedValueFor(ev) {
     nAway: aa.n || 0,
   };
   if (!hasSufficientData(quality)) return null;
-  const lam = lambdasFor(ha, aa, { useWeighted: true });
-  if (!lam) return null;
+  const model = activeModelFor(ha, aa, { useWeighted: true });
+  if (!model) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
-  const cands = modelCandidates(ev, poissonModel(lam.home, lam.away, currentRho()), o)
+  const cands = modelCandidates(ev, model, o)
     .filter(c => c.edge >= minEdge && c.ev !== null && c.ev !== undefined && c.ev > 0)
     .sort((a, b) => b.edge - a.edge);
   return cands.length ? cands[0] : null;
@@ -584,6 +586,7 @@ function normalizeBetsData(d) {
       minEdge: Math.min(0.5, Math.max(0, num(st.minEdge) ?? 0.05)),
       kellyFrac: Math.min(1, Math.max(0.05, num(st.kellyFrac) ?? 0.125)),
       dcRho: Math.min(0.5, Math.max(-0.5, num(st.dcRho) ?? 0)),
+      activeModelConfig: PRED_CONFIGS.includes(st.activeModelConfig) ? st.activeModelConfig : "full",
     },
     bets: (d && Array.isArray(d.bets)) ? d.bets.filter(b => b && typeof b === "object") : [],
   };
@@ -594,6 +597,7 @@ async function loadBetsData() {
       const r = await fetch(BETS_URL, { cache: "no-store" });
       if (r.ok) {
         betsData = normalizeBetsData(await r.json());
+        state.activeModelConfig = betsData.settings.activeModelConfig;
         safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
         return betsData;
       }
@@ -601,6 +605,7 @@ async function loadBetsData() {
   }
   const ls = safeLSGetMirror("dd1_bets_v1");
   if (ls) { try { betsData = normalizeBetsData(JSON.parse(ls)); } catch (_) {} }
+  state.activeModelConfig = betsData.settings.activeModelConfig;
   return betsData;
 }
 async function saveBetsData() {
@@ -610,6 +615,16 @@ async function saveBetsData() {
   }
   updateBetsBadge();
   updateBottomBar();
+}
+
+async function activateModelConfig(config) {
+  if (!PRED_CONFIGS.includes(config)) return;
+  betsData.settings.activeModelConfig = config;
+  state.activeModelConfig = config;
+  await saveBetsData();
+  if (state.detailData) renderDetail();
+  if (!$("#betsView").hidden) renderBetsView();
+  showToast(`Configuration ${config} activée`);
 }
 
 /* ================= Prédictions automatiques (§13.4, §16 CdC) =================
@@ -623,17 +638,68 @@ let predictionsData = { predictions: [] };
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
 const MODEL_VERSION = "xg-poisson-1.0";
 
+function activeModelConfig() {
+  return PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
+}
+
+function modelConfigLabel(config) {
+  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération" })[config] || config;
+}
+
+function modelRecommendation() {
+  const deployment = state.backtestReport && state.backtestReport.deployment;
+  return deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
+}
+
+function modelNoticeKey() {
+  return `${activeModelConfig()}|${modelRecommendation()}`;
+}
+
+function modelNoticeUnread(key) {
+  const seen = state.modelNoticeSeen || safeLSGet("pf_model_notice_seen") || "";
+  if (!seen) {
+    state.modelNoticeSeen = key;
+    safeLSSet("pf_model_notice_seen", key);
+    return false;
+  }
+  return seen !== key;
+}
+
+function markModelNoticeRead(key) {
+  state.modelNoticeSeen = key;
+  safeLSSet("pf_model_notice_seen", key);
+}
+
+function activeModelSettings() {
+  const config = activeModelConfig();
+  const rho = currentRho();
+  if (config === "poisson") return { lambda: { useWeighted: true }, rho: 0 };
+  if (config === "dixon") return { lambda: { useWeighted: true }, rho: rho || -0.1 };
+  if (config === "sansSaison") return { lambda: { useWeighted: true, seasonWeight: 0 }, rho };
+  if (config === "sansPondération") return { lambda: { useWeighted: false }, rho };
+  return { lambda: { useWeighted: true }, rho };
+}
+
+function activeModelFor(homeA, awayA, opts = {}) {
+  const settings = activeModelSettings();
+  const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
+  return lam ? poissonModel(lam.home, lam.away, settings.rho) : null;
+}
+
 function modelConfigForRecord() {
   const rho = currentRho();
+  const settings = activeModelSettings();
+  const lambda = settings.lambda;
   return {
+    activeConfig: activeModelConfig(),
     window: 5,
-    weighted: true,
-    seasonWeight: 0.25,
+    weighted: lambda.useWeighted !== false,
+    seasonWeight: lambda.seasonWeight ?? (lambda.useWeighted === false ? 0 : 0.25),
     homeAdv: 1.08,
     recentDecay: 0.85,
     opponentStrength: true,
     venueMin: 3,
-    dixonRho: rho,
+    dixonRho: settings.rho,
     duelDixonRho: rho || -0.1,
     ablations: {
       sansSaison: { seasonWeight: 0 },
@@ -2116,9 +2182,8 @@ function oddsSectionHTML(ev, homeA, awayA) {
   let modelEdges = { home: null, draw: null, away: null };
   if (isPreMatchEvent(ev) && homeA && awayA) {
     try {
-      const lam = lambdasFor(homeA, awayA);
-      if (lam) {
-        const model = poissonModel(lam.home, lam.away, currentRho());
+      const model = activeModelFor(homeA, awayA);
+      if (model) {
         const fair = impliedProbs([o.home, o.draw, o.away]);
         if (fair[0] !== null) modelEdges.home = model.home - fair[0];
         if (fair[1] !== null) modelEdges.draw = model.draw - fair[1];
@@ -2227,9 +2292,10 @@ function lambdasFor(homeA, awayA, opts = {}) {
 }
 
 function buildOneModel(ev, homeA, awayA, label, opts) {
-  const lam = lambdasFor(homeA, awayA, opts);
+  const settings = activeModelSettings();
+  const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
   if (!lam) return null;
-  const model = poissonModel(lam.home, lam.away, currentRho());
+  const model = poissonModel(lam.home, lam.away, settings.rho);
   const coverage = Math.min(
     homeA ? (homeA.xgCoverage || 0) / Math.max(1, homeA.n || homeA.rows.length) : 0,
     awayA ? (awayA.xgCoverage || 0) / Math.max(1, awayA.n || awayA.rows.length) : 0
@@ -2349,10 +2415,20 @@ function modelSectionHTML(ev, homeA, awayA) {
     lambdaChips.push(`<span class="lambda-chip${muted}">${m.label.replace(" matchs", "")} · ${esc(ev.awayTeam.shortName || ev.awayTeam.name)} λ <b>${m.lam.away.toFixed(2)}</b></span>`);
   }
 
+  const activeConfig = activeModelConfig();
+  const activeLabel = modelConfigLabel(activeConfig);
+  const weightingNote = activeConfig === "sansPondération" ? "moyennes non pondérées" : "pondération des matchs récents et force des adversaires";
+  const seasonNote = activeConfig === "sansSaison" ? "blend saisonnier désactivé" : "blend avec la référence saison en cours (25 %)";
+  const rhoNote = activeConfig === "poisson" ? "Poisson sans Dixon-Coles" : activeConfig === "dixon" ? `Dixon-Coles ρ = ${currentRho() || -0.1}` : currentRho() ? `Dixon-Coles ρ = ${currentRho()}` : "Poisson/Dixon-Coles selon les réglages";
+  const recommended = modelRecommendation();
+  const noticeKey = modelNoticeKey();
+  const unreadNotice = modelNoticeUnread(noticeKey);
+  const deployment = state.backtestReport && state.backtestReport.deployment;
+  const recommendationText = deployment ? `Recommandation : ${modelConfigLabel(recommended)}${deployment.reason ? ` — ${deployment.reason}` : ""}` : "Recommandation en cours de chargement.";
+  const configDetails = `<details class="model-config-details"${unreadNotice ? " open" : ""}><summary>Configuration active : ${esc(activeLabel)}</summary><p class="hint">${esc(recommendationText)}</p></details>`;
+  const noticeHtml = unreadNotice ? `<div class="verdict slight model-change-alert"><b>Modèle à consulter</b><br>${esc(`Configuration active : ${activeLabel}. ${recommendationText}`)} <button class="btn mini primary" data-model-notice-read="${esc(noticeKey)}">Voir</button></div>` : "";
   const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
-  const sub = hasMulti
-    ? `Poisson · comparaison ${winLabels} matchs (pondéré temps + adversaire + saison, avantage domicile)`
-    : `Poisson · basé sur les ${primary.label} (pondéré temps + adversaire + saison)`;
+  const sub = `Fenêtres ${hasMulti ? winLabels : primary.label}`;
 
   const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
 
@@ -2383,8 +2459,11 @@ function modelSectionHTML(ev, homeA, awayA) {
   }).join("") : "";
 
   return `<section class="section" data-model-box>
-    <h3>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
-    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats, estimations SofaScore), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>stats séparées domicile/extérieur de chaque équipe</b> (si ≥ 3 matchs au lieu, sinon moyenne globale), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
+    <h3${unreadNotice ? ' class="model-title-alert"' : ""}>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
+    ${noticeHtml}
+    ${configDetails}
+    <p class="hint">La recommandation du backtest ne change rien sans ton activation ; la configuration full reste le choix par défaut.</p>
+    <p class="hint">Probabilités estimées à partir des xG créés/encaissés (estimations SofaScore), avec ${weightingNote}, <b>stats séparées domicile/extérieur</b> si disponibles, <b>${seasonNote}</b> et ${rhoNote}. Comparées aux probabilités implicites des cotes ; une value reste à confirmer avec ton analyse.</p>
     ${verdict}
     ${agreeNote}
     <div class="lambdas">${lambdaChips.join("")}</div>
@@ -2686,9 +2765,8 @@ function showToast(msg) {
 function modelProbFor(market, sel, line = null) {
   const d = state.detailData;
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
-  const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis);
-  if (!lam) return null;
-  const m = poissonModel(lam.home, lam.away, currentRho());
+  const m = activeModelFor(d.homeAnalysis, d.awayAnalysis);
+  if (!m) return null;
   if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
   if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
@@ -2738,7 +2816,7 @@ function openRecordModal(ds) {
   const edge = num(ds.edge);
   const dual = dualModelProbsFor(d, ds.market, ds.sel, line);
   recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge, line,
-    probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson",
+    probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: activeModelConfig(),
     probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération,
     modelVersion: MODEL_VERSION, modelConfig: modelConfigForRecord(),
     dataSources: dataSourcesForRecord(), odds: oddsSnapshotForEvent(ev.id), initialOdd: num(ds.odd) };
@@ -2787,7 +2865,7 @@ async function saveRecordedBet() {
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
     probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
-    modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? "poisson" : null),
+    modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? activeModelConfig() : null),
     modelVersion: recordDraft.modelVersion || MODEL_VERSION,
     modelConfig: recordDraft.modelConfig || null,
     dataSources: recordDraft.dataSources || dataSourcesForRecord(),
@@ -3092,7 +3170,9 @@ async function loadBacktestReport() {
   try {
     const r = await fetch(BACKTEST_URL, { cache: "no-store" });
     if (r.ok) {
-      state.backtestReport = await r.json();
+      const report = await r.json();
+      state.backtestReport = report;
+      if (state.detailData) renderDetail();
       if (!$("#betsView").hidden) renderBetsView();
     }
   } catch (_) {}
@@ -3134,8 +3214,12 @@ function backtestHTML(report) {
   const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
   const coverageHtml = rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
   const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
+  const deployment = report.deployment;
+  const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
+  const canChangeModel = deployment && recommended !== activeModelConfig();
+  const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${coverageHtml}${licenceNote}`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${coverageHtml}${licenceNote}`;
   }
   const test = report.test;
   const ciText = (values, key) => values && values[key] && values[key][0] !== null
@@ -3152,6 +3236,7 @@ function backtestHTML(report) {
     </div>
     <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
     <p class="hint">${esc(report.uncertaintyMethod || "Intervalles approximatifs à 95 %")} ; les petits échantillons restent indicatifs.</p>
+    ${deploymentHtml}
     ${coverageHtml}
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
@@ -3294,6 +3379,10 @@ async function init() {
   document.addEventListener("click", e => {
     const rec = e.target.closest("[data-record]");
     if (rec) { openRecordModal(rec.dataset); return; }
+    const notice = e.target.closest("[data-model-notice-read]");
+    if (notice) { markModelNoticeRead(notice.dataset.modelNoticeRead); if (state.detailData) renderDetail(); return; }
+    const activate = e.target.closest("[data-activate-model]");
+    if (activate) { activateModelConfig(activate.dataset.activateModel).catch(() => {}); return; }
     const del = e.target.closest("[data-del-bet]");
     if (del) { deleteBet(del.dataset.delBet); return; }
     if (e.target.closest("[data-save-settings]")) { saveSettingsFromUI(); return; }
@@ -3343,6 +3432,7 @@ async function init() {
   renderList();
   loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); }).catch(() => {});
   loadPredictions().then(() => settlePredictions()).catch(() => {});
+  loadBacktestReport().catch(() => {});
   loadStorageInfo().catch(() => {});
   loadAllFixtures().catch(() => {
     state.fixturesState = "error";

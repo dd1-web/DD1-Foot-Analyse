@@ -5,6 +5,9 @@ from datetime import datetime, timezone
 
 CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"]
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
+MIN_DEPLOY_TOTAL = 30
+MIN_DEPLOY_TEST = 6
+MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01
 
 
 def parse_timestamp(value):
@@ -340,6 +343,46 @@ def calibration_report(records, config, issues=None, market=False, bin_count=5, 
     return result
 
 
+def deployment_decision(records, test, selected):
+    summary = {
+        "recommendedConfig": "full",
+        "candidateConfig": selected,
+        "totalMatches": len(records),
+        "testMatches": len(test),
+    }
+    if len(records) < MIN_DEPLOY_TOTAL or len(test) < MIN_DEPLOY_TEST:
+        return {
+            **summary,
+            "status": "insufficient_data",
+            "reason": f"Au moins {MIN_DEPLOY_TOTAL} prédictions settles au total et {MIN_DEPLOY_TEST} sur le test sont nécessaires.",
+        }
+    if selected == "full":
+        return {**summary, "status": "stable", "reason": "La configuration full est conservée."}
+    baseline, candidate = paired_metric(test, "full", selected, issues=BASE_ISSUES)
+    if not baseline["n"]:
+        return {
+            **summary,
+            "status": "insufficient_data",
+            "reason": "Aucune paire commune disponible pour comparer la configuration candidate à full.",
+        }
+    improved = (
+        candidate["brier"] <= baseline["brier"] - MIN_DEPLOY_BRIER_IMPROVEMENT
+        and candidate["logLoss"] <= baseline["logLoss"]
+    )
+    return {
+        **summary,
+        "recommendedConfig": selected if improved else "full",
+        "status": "validated" if improved else "not_retained",
+        "reason": (
+            "La configuration candidate améliore Brier et ne dégrade pas Log Loss sur le test."
+            if improved else
+            "Le gain sur le test est insuffisant ; la configuration full est conservée."
+        ),
+        "baseline": baseline,
+        "candidate": candidate,
+    }
+
+
 def _competition_tid(prediction, by_name):
     tid = prediction.get("competitionId")
     if tid is None:
@@ -427,6 +470,7 @@ def coverage_report(predictions, competitions, snapshots=None):
 def build_backtest_report(predictions, competitions=None, snapshots=None):
     records, invalid = prepare_records(predictions)
     coverage = coverage_report(predictions, competitions, snapshots)
+    deployment = deployment_decision(records, [], "full")
     if len(records) < 4:
         return {
             "status": "insufficient_data",
@@ -434,6 +478,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "validPredictions": len(records),
             "invalidPredictions": invalid,
             "coverage": coverage,
+            "deployment": deployment,
         }
     test_count = max(1, round(len(records) * 0.3))
     test_count = min(test_count, len(records) - 2)
@@ -452,6 +497,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "validPredictions": len(records),
             "invalidPredictions": invalid,
             "coverage": coverage,
+            "deployment": deployment,
         }
     selected = min(selection, key=lambda config: (selection[config]["brier"], selection[config]["logLoss"], CONFIGS.index(config)))
     issues = set()
@@ -497,10 +543,12 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "market": competition_market,
         }
     by_competition = dict(sorted(by_competition.items(), key=lambda item: item[1]["name"]))
+    deployment = deployment_decision(records, test, selected)
     return {
         "status": "ok",
         "method": "chronological_holdout_v2",
         "uncertaintyMethod": "IC95 approximatifs pour les pertes ; intervalle de Wilson pour le taux observé",
+        "deployment": deployment,
         "validPredictions": len(records),
         "invalidPredictions": invalid,
         "train": {

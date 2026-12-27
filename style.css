@@ -446,3 +446,7 @@ body{padding-bottom:62px}
   background: linear-gradient(180deg, rgba(248, 113, 113, 0.10), rgba(248, 113, 113, 0.03));
 }
 .odd-big.odd-value-avoid .val { color: #f87171; }
+.model-title-alert { color: var(--amber); }
+.model-change-alert { border-color: var(--amber); }
+.model-config-details { margin: 6px 0; }
+.model-config-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }

@@ -108,6 +108,28 @@ class BacktestTests(unittest.TestCase):
             self.assertEqual(entry["n"], entry["config"]["n"])
         self.assertIsNotNone(test["model"]["brierCi95"][0])
 
+    def test_deployment_requires_minimum_history(self):
+        predictions = [self.prediction(day, "full") for day in range(1, 7)]
+        report = backtest.build_backtest_report(predictions, [{"tid": 17, "name": "Premier League"}])
+        self.assertEqual(report["deployment"]["status"], "insufficient_data")
+        self.assertEqual(report["deployment"]["recommendedConfig"], "full")
+
+    def test_deployment_requires_validated_improvement(self):
+        validated = backtest.build_backtest_report(
+            [self.prediction(day, "poisson") for day in range(1, 31)],
+            [{"tid": 17, "name": "Premier League"}],
+        )
+        self.assertEqual(validated["test"]["selectedConfig"], "poisson")
+        self.assertEqual(validated["deployment"]["status"], "validated")
+        self.assertEqual(validated["deployment"]["recommendedConfig"], "poisson")
+        not_retained = backtest.build_backtest_report(
+            [self.prediction(day, "poisson" if day <= 21 else "full") for day in range(1, 31)],
+            [{"tid": 17, "name": "Premier League"}],
+        )
+        self.assertEqual(not_retained["test"]["selectedConfig"], "poisson")
+        self.assertEqual(not_retained["deployment"]["status"], "not_retained")
+        self.assertEqual(not_retained["deployment"]["recommendedConfig"], "full")
+
 
 if __name__ == "__main__":
     unittest.main()

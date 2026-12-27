@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -122,6 +123,25 @@ class ServerBackoffTests(unittest.TestCase):
             self.assertTrue(competition["name"])
             self.assertEqual(self.server.SOFA_TO_ODDS_SPORT[tid], competition["oddsSport"])
             self.assertEqual(self.server.KAMBI_PATHS[tid], competition["kambiPath"])
+
+    def test_bets_post_preserves_active_model_config(self):
+        body = json.dumps({"settings": {"activeModelConfig": "poisson"}, "bets": []}).encode()
+        handler = object.__new__(self.server.Handler)
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {"Content-Length": str(len(body))}
+        handler._send = lambda *args: None
+        target = Path(self.data_dir.name) / "bets-model-config.json"
+        with patch.object(self.server, "BETS_FILE", target):
+            handler.handle_bets_post()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(saved["settings"]["activeModelConfig"], "poisson")
+        body = json.dumps({"settings": {"activeModelConfig": "invalid"}, "bets": []}).encode()
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {"Content-Length": str(len(body))}
+        with patch.object(self.server, "BETS_FILE", target):
+            handler.handle_bets_post()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(saved["settings"]["activeModelConfig"], "full")
 
     def test_csv_includes_ou_line(self):
         body = self.server.bets_to_csv({"bets": [{
