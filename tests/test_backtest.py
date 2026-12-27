@@ -1,12 +1,12 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import backtest
 
 
 class BacktestTests(unittest.TestCase):
     def prediction(self, day, good_config="full", invalid=False):
-        kickoff = datetime(2026, 1, day, tzinfo=timezone.utc).timestamp()
+        kickoff = (datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=day - 1)).timestamp()
         consulted = kickoff + 3600 if invalid else kickoff - 3600
         good = {
             "home": 0.8, "draw": 0.1, "away": 0.1, "over25": 0.8, "btts": 0.8,
@@ -109,21 +109,23 @@ class BacktestTests(unittest.TestCase):
         self.assertIsNotNone(test["model"]["brierCi95"][0])
 
     def test_deployment_requires_minimum_history(self):
-        predictions = [self.prediction(day, "full") for day in range(1, 7)]
+        self.assertEqual(backtest.MIN_DEPLOY_TOTAL, 500)
+        self.assertEqual(backtest.MIN_DEPLOY_TEST, 150)
+        predictions = [self.prediction(day, "full") for day in range(1, 500)]
         report = backtest.build_backtest_report(predictions, [{"tid": 17, "name": "Premier League"}])
         self.assertEqual(report["deployment"]["status"], "insufficient_data")
         self.assertEqual(report["deployment"]["recommendedConfig"], "full")
 
     def test_deployment_requires_validated_improvement(self):
         validated = backtest.build_backtest_report(
-            [self.prediction(day, "poisson") for day in range(1, 31)],
+            [self.prediction(day, "poisson") for day in range(1, 501)],
             [{"tid": 17, "name": "Premier League"}],
         )
         self.assertEqual(validated["test"]["selectedConfig"], "poisson")
         self.assertEqual(validated["deployment"]["status"], "validated")
         self.assertEqual(validated["deployment"]["recommendedConfig"], "poisson")
         not_retained = backtest.build_backtest_report(
-            [self.prediction(day, "poisson" if day <= 21 else "full") for day in range(1, 31)],
+            [self.prediction(day, "poisson" if day <= 350 else "full") for day in range(1, 501)],
             [{"tid": 17, "name": "Premier League"}],
         )
         self.assertEqual(not_retained["test"]["selectedConfig"], "poisson")

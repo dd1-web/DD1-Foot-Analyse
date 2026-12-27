@@ -27,7 +27,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
 - Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
 - Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
-- Adaptation locale prudente : après au moins 30 prédictions settles dont 6 sur le test, le backtest peut recommander une configuration si elle améliore Brier sans dégrader Log Loss. La recommandation ne change rien automatiquement ; l’activation est manuelle, persistée dans les réglages, avec `full` par défaut.
+- Adaptation locale prudente : après au moins 500 prédictions settles dont 150 sur le test, le backtest peut recommander une configuration si elle améliore Brier sans dégrader Log Loss. La recommandation ne change rien automatiquement ; l’activation est manuelle, persistée dans les réglages, avec `full` par défaut.
 - Alerte de changement dans la section Modèle : configuration active et recommandation repliables, titre coloré tant que l’alerte n’est pas consultée, puis retour à la couleur normale.
 
 ## Matrice des critères du MVP
@@ -67,7 +67,7 @@ La détection de value et les paris Over/Under multi-lignes sont implémentés. 
 
 ### Phase 4 — Backtesting sérieux
 
-Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédictions locales valides : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché sur les mêmes paires, ablations hors échantillon et résultats par compétition. Avec au moins 30 prédictions settles dont 6 sur le test, il peut recommander une configuration si elle améliore Brier sans dégrader Log Loss ; l’activation reste manuelle et persistée localement. Il ne réentraîne pas automatiquement le modèle sur des données historiques externes ; les imports multi-saisons et les ablations des variables non couvertes restent à compléter avant toute conclusion de performance.
+Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédictions locales valides : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché sur les mêmes paires, ablations hors échantillon et résultats par compétition. Avec au moins 500 prédictions settles dont 150 sur le test, il peut recommander une configuration si elle améliore Brier sans dégrader Log Loss ; l’activation reste manuelle et persistée localement. Il ne réentraîne pas automatiquement le modèle sur des données historiques externes ; les imports multi-saisons et les ablations des variables non couvertes restent à compléter avant toute conclusion de performance.
 
 ### Phase 5 — Automatisation globale
 
