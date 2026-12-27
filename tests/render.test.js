@@ -167,7 +167,7 @@ try {
       home: 0.5, draw: 0.2, away: 0.3, over25: 0.6, btts: 0.4,
       ou: { "1.5": { over: 0.8, under: 0.2 }, "2.5": { over: 0.6, under: 0.4 } },
     } },
-    dataQuality: { homeXgCoverage: 1, awayXgCoverage: 1, homeMatches: 5, awayMatches: 5 },
+    dataQuality: { homeXgCoverage: 5, awayXgCoverage: 5, homeMatches: 5, awayMatches: 5 },
     odds: {
       observedAt: new Date().toISOString(), home: 2.0, draw: 3.0, away: 4.0,
       ou25: { Over: 1.8, Under: 2.0 },
@@ -178,11 +178,20 @@ try {
   const dashboardOpportunities = pf.dashboardOpportunities([dashboardPrediction]);
   assert(dashboardOpportunities.length > 0);
   assert(dashboardOpportunities.some(item => item.candidate.key === "ou_2.5_over"));
+  const legacyDashboardPrediction = { ...dashboardPrediction, dataQuality: null };
+  assert.equal(pf.dashboardOpportunities([legacyDashboardPrediction]).length, 0);
+  const lowQualityDashboardPrediction = { ...dashboardPrediction, dataQuality: { homeXgCoverage: 1, awayXgCoverage: 1, homeMatches: 5, awayMatches: 5 } };
+  assert.equal(pf.dashboardOpportunities([lowQualityDashboardPrediction]).length, 0);
   const dashboardHtml = pf.globalDashboardHTML([dashboardPrediction], []);
   assert(dashboardHtml.includes("Tableau de bord global local"));
   assert(dashboardHtml.includes("Opportunités potentielles"));
   assert(dashboardHtml.includes("Home vs Away"));
   assert(!dashboardHtml.includes("<details open"));
+  const excludedDashboardHtml = pf.globalDashboardHTML([legacyDashboardPrediction], []);
+  assert(excludedDashboardHtml.includes("Données insuffisantes"));
+  assert(excludedDashboardHtml.includes("exclues automatiquement"));
+  assert(!excludedDashboardHtml.includes("À vérifier en priorité"));
+  assert(!excludedDashboardHtml.includes("<details open"));
   const lateDashboardPrediction = { ...dashboardPrediction, odds: { ...dashboardPrediction.odds, observedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() } };
   assert.equal(pf.dashboardOpportunities([lateDashboardPrediction]).length, 0);
   const lateConsultationPrediction = { ...dashboardPrediction, consultedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() };

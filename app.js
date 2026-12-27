@@ -520,13 +520,13 @@ function bestCandidate(cands) {
 }
 
 function hasSufficientData(quality) {
-  if (!quality) return true;
+  if (!quality) return false;
   return (quality.coverage || 0) >= 0.5 && Math.min(quality.nHome || 0, quality.nAway || 0) >= 5;
 }
 
 function verdictBanner(cands, quality = null) {
   const sub = "Estimation probabiliste à partir des xG SofaScore et d'hypothèses de pondération (fenêtre 5/10/20 selon disponibilité), à valider par backtesting. Ce n'est pas une garantie : revérifiez les cotes avant de parier.";
-  if (quality && !hasSufficientData(quality)) {
+  if (!hasSufficientData(quality)) {
     return `<div class="verdict neutral"><b class="v-title">Données insuffisantes</b><br>Aucune value n’est affichée : la couverture xG ou la taille des échantillons est trop faible pour une estimation fiable.</div>`;
   }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
@@ -1513,8 +1513,17 @@ function predictionModelForDashboard(probs) {
 function predictionQualityForDashboard(prediction) {
   const quality = prediction && prediction.dataQuality;
   if (!quality || (quality.homeXgCoverage === undefined && quality.awayXgCoverage === undefined && quality.homeMatches === undefined && quality.awayMatches === undefined)) return null;
+  const coverageRatio = (covered, matches) => {
+    const coveredCount = Number(covered) || 0;
+    const matchCount = Number(matches) || 0;
+    if (matchCount <= 0 || coveredCount < 0 || coveredCount > matchCount) return 0;
+    return coveredCount / matchCount;
+  };
   return {
-    coverage: Math.min(Number(quality.homeXgCoverage) || 0, Number(quality.awayXgCoverage) || 0),
+    coverage: Math.min(
+      coverageRatio(quality.homeXgCoverage, quality.homeMatches),
+      coverageRatio(quality.awayXgCoverage, quality.awayMatches),
+    ),
     nHome: Number(quality.homeMatches) || 0,
     nAway: Number(quality.awayMatches) || 0,
   };
@@ -1616,7 +1625,7 @@ function globalDashboardHTML(predictions = predictionsData.predictions, bets = b
   }).join("");
   const freshness = state.lastFixturesAt ? fmtDateTime(state.lastFixturesAt) : "pas encore actualisée";
   return `<details class="section global-dashboard" id="globalDashboardSection"><summary><b>Tableau de bord global local</b>${historyReorderControlsHTML("globalDashboardSection", "tableau de bord")}</summary>
-    <p class="hint">Synthèse des données déjà collectées sur cet appareil ; aucune analyse massive ni exclusion automatique.</p>
+    <p class="hint">Synthèse des données déjà collectées sur cet appareil ; aucune analyse massive. Les prédictions sans couverture xG ou avec historique insuffisant sont exclues automatiquement des opportunités, mais leur historique reste conservé pour le backtest.</p>
     ${state.dashboardAbsenceEventId ? absenceDashboardHTML(state.dashboardAbsenceEventId) : ""}
     <div class="kpi-row">${kpi(upcoming.size, "Matchs à venir chargés")}${kpi(predictionList.length, "Prédictions locales")}${kpi(opportunities.length, "Opportunités potentielles")}${kpi(openBets, "Paris ouverts")}${kpi(compositionAlerts, "Matchs avec absents connus")}${kpi(insufficient, "Données insuffisantes")}</div>
     <p class="hint"><b>Fraîcheur :</b> ${esc(freshness)}</p>
