@@ -37,6 +37,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Configuration `avecAbsents` : collecte paresseuse des minutes avec cache de 24 h, historique équipe avec/sans joueur et validation WOWY chronologique. Elle est comparée aux autres versions et peut être activée ou retirée automatiquement uniquement après validation du backtest ; elle ne soustrait jamais mécaniquement les xG/90 du joueur.
 - Le backtest exige aussi des matchs de test avec probabilités complètes pour la configuration candidate ; un petit sous-échantillon d’absences ne peut pas valider son activation.
 - Auto-apprentissage local : les versions avec et sans absents sont calculées en arrière-plan et comparées sur les prédictions settles ; seule une amélioration chronologique confirmée est activée automatiquement, avec retour arrière et historique de 50 changements au maximum.
+- Export d’analyse externe : le rapport JSON `/api/backtest` et les prédictions CSV sont téléchargeables depuis un bloc replié ; aucune transmission automatique à une IA ou à un service tiers.
 - Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
 - Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
 - Audit local par compétition dans un bloc replié : absents, 1X2, BTTS, Over/Under, historique exploitable selon les règles temporelles et dernière collecte ; les licences restent à valider manuellement.
@@ -77,7 +78,7 @@ La base Poisson et les fiches de match existent. Le travail restant est l'import
 
 ### Phase 2 — Ajustements
 
-Les ajustements existants sont conservés. Leur apport doit être validé hors échantillon avant d'ajouter de nouvelles variables.
+Les ajustements existants sont conservés. Leur apport doit être validé hors échantillon avant d'ajouter de nouvelles variables. Le rapport `/api/backtest` est téléchargeable en JSON depuis le bloc **Exporter pour analyse externe**, avec les prédictions CSV associés : l’utilisateur peut les donner à une IA de son choix pour analyse. Aucune donnée n’est transmise automatiquement et cette analyse externe ne modifie pas le modèle sans validation chronologique locale.
 
 ### Phase 3 — Cotes et value
 
