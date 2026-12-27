@@ -42,7 +42,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
-- **Backtest chronologique local et auto-apprentissage validé** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture et audit des champs/historique par compétition, audit temporal des prédictions, évolution automatique après gain confirmé avec retour arrière et export JSON pour analyse externe manuelle
+- **Backtest chronologique local et auto-apprentissage validé** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, validation des ajustements (saison, pondération, Dixon-Coles et absents), couverture et audit des champs/historique par compétition, audit temporal des prédictions, évolution automatique après gain confirmé avec retour arrière et export JSON pour analyse externe manuelle
 - **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; sections réordonnables avec les flèches ↑/↓ et ordre mémorisé sur l’appareil ; section **Exports et traçabilité** repliable ; Bankroll reste dans son propre onglet
 - **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
 - **Traçabilité bookmaker** : cotes, lignes et dates conservées, avec métriques par bookmaker dans un bloc replié par défaut

@@ -263,6 +263,32 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(stable["autoEvolution"]["status"], "stable")
         self.assertEqual(stable["autoEvolution"]["toConfig"], "avecAbsents")
 
+    def test_adjustment_analysis_compares_each_axes_with_paired_validation(self):
+        predictions = [self.prediction(day, "full") for day in range(1, 501)]
+        records, _ = backtest.prepare_records(predictions)
+        report = backtest.build_backtest_report(predictions)
+        self.assertEqual(len(report["adjustmentAnalysis"]), 4)
+
+        analysis = {item["key"]: item for item in report["adjustmentAnalysis"]}
+        self.assertEqual(analysis["saison"]["status"], "ameliore")
+        self.assertEqual(analysis["pondération"]["status"], "ameliore")
+        self.assertEqual(analysis["dixon"]["status"], "non_retenu")
+        self.assertEqual(analysis["absences"]["status"], "non_retenu")
+        self.assertEqual(analysis["saison"]["matches"], 150)
+        self.assertGreater(analysis["saison"]["deltaBrier"], 0)
+        self.assertLessEqual(analysis["saison"]["with"]["logLoss"], analysis["saison"]["without"]["logLoss"])
+
+        small_sample = backtest.adjustment_analysis(records[:6])
+        self.assertTrue(all(item["status"] == "indetermine" for item in small_sample))
+
+        absence_predictions = [self.prediction(day, "avecAbsents") for day in range(1, 501)]
+        absence_records, _ = backtest.prepare_records(absence_predictions)
+        absence_analysis = {
+            item["key"]: item for item in backtest.adjustment_analysis(absence_records[-150:])
+        }
+        self.assertEqual(absence_analysis["absences"]["status"], "ameliore")
+        self.assertGreater(absence_analysis["absences"]["deltaBrier"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

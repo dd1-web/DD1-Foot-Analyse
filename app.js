@@ -717,6 +717,8 @@ const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"];
 const MIN_ABSENCE_VALIDATION_MATCHES = 150;
+const MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01;
+const MIN_DEPLOY_TEST = 150;
 const MODEL_VERSION = "xg-poisson-1.1-absences";
 
 function hasValidatedAbsenceModel() {
@@ -4034,6 +4036,21 @@ function backtestAuditHTML(audit) {
   return `<details class="prediction-audit"><summary>Audit des prédictions — ${audit.invalid || 0} anomalie(s)</summary>${note}${table}${truncated}</details>`;
 }
 
+function backtestAdjustmentsHTML(items) {
+  if (!Array.isArray(items) || !items.length) return "";
+  const statusLabels = {
+    ameliore: "aide",
+    non_retenu: "pas de gain confirmé",
+    indetermine: "données insuffisantes",
+  };
+  const deltaText = value => Number.isFinite(value) ? value.toFixed(4) : "—";
+  const rows = items.map(item => {
+    const status = statusLabels[item.status] || item.status || "—";
+    return `<tr><td>${esc(item.label || item.key)}</td><td>${item.matches || 0}</td><td>${deltaText(item.deltaBrier)}</td><td>${deltaText(item.deltaLogLoss)}</td><td>${esc(status)}</td><td>${esc(item.reason || "")}</td></tr>`;
+  }).join("");
+  return `<details class="backtest-adjustments"><summary>Validation des ajustements</summary><p class="hint">Comparaison appariée sur les matchs du test chronologique : la configuration avec ajustement contre la configuration sans ajustement. Un gain Brier d’au moins ${MIN_DEPLOY_BRIER_IMPROVEMENT.toFixed(2)} et un Log Loss non dégradé sont requis ; ${MIN_DEPLOY_TEST} matchs appariés minimum pour conclure.</p><div class="table-wrap"><table class="model-table"><thead><tr><th>Axe</th><th>Matchs</th><th>Δ Brier</th><th>Δ Log Loss</th><th>Verdict</th><th>Détail</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
   const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
@@ -4055,7 +4072,7 @@ function backtestHTML(report) {
   const canChangeModel = !autoEvolution && deployment && recommended !== activeModelConfig();
   const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${modelExportHtml}${licenceNote}`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${backtestAdjustmentsHTML(report.adjustmentAnalysis)}${modelExportHtml}${licenceNote}`;
   }
   const test = report.test;
   const ciText = (values, key) => values && values[key] && values[key][0] !== null
@@ -4079,6 +4096,7 @@ function backtestHTML(report) {
     ${modelExportHtml}
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
+    ${backtestAdjustmentsHTML(report.adjustmentAnalysis)}
     ${backtestCompetitionHTML(test.byCompetition)}
     ${backtestBookmakerHTML(test.byBookmaker)}
     ${licenceNote}`;
