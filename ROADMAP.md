@@ -38,6 +38,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Le backtest exige aussi des matchs de test avec probabilités complètes pour la configuration candidate ; un petit sous-échantillon d’absences ne peut pas valider son activation.
 - Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
 - Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
+- Audit local par compétition dans un bloc replié : absents, 1X2, BTTS, Over/Under, historique exploitable selon les règles temporelles et dernière collecte ; les licences restent à valider manuellement.
 
 ## Règle d’interface durable
 
@@ -58,16 +59,16 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées et audité pour l’historique dans le rapport de backtest | Résoudre les anomalies listées avant de réutiliser les anciennes prédictions |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
-| Cotes horodatées et marge traitée | Partiel : normalisation, horodatage et bookmakers conservés dans les nouvelles prédictions | Étendre les lignes et bookmakers aux exports CSV et aux anciennes données |
+| Cotes horodatées et marge traitée | Partiel : normalisation, horodatage, bookmakers et exports CSV conservés pour les nouvelles prédictions | Étendre les lignes et bookmakers aux anciennes données |
 | Backtest chronologique | Partiel : hold-out v2 avec calibration, ablations appariées et recommandation activable manuellement | Ajouter les imports historiques multi-saisons, le réentraînement validé et les ablations des variables non encore couvertes |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
-| Couverture et licences documentées | Partiel : matrice initiale, usage personnel non commercial déclaré et couverture locale observable | Mesurer la couverture externe et relire les licences avant toute diffusion ou monétisation |
+| Couverture et licences documentées | Partiel : matrice initiale, usage personnel non commercial déclaré, couverture locale et audit des champs observables | Mesurer la couverture externe et relire les licences avant toute diffusion ou monétisation |
 
 ## Prochaines phases de la roadmap
 
 ### Phase 0 — Audit des données
 
-La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. L'usage est déclaré personnel et non commercial ; le rapport local mesure les prédictions et relevés disponibles, mais pas la couverture externe exhaustive. Il inclut aussi un audit temporal des prédictions, sans modifier l’historique. Reste à mesurer les champs et historiques par compétition et à relire les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
+La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. L'usage est déclaré personnel et non commercial ; le rapport local mesure les prédictions et relevés disponibles, mais pas la couverture externe exhaustive. Il inclut aussi un audit temporal des prédictions, sans modifier l’historique. Le bloc d’audit des champs mesure désormais les absents, 1X2, BTTS, Over/Under, l’historique exploitable et la dernière collecte par compétition. Reste à mesurer la couverture externe et à relire les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
 
 ### Phase 1 — Prototype statistique gratuit
 

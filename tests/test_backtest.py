@@ -110,6 +110,30 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(report["unmappedSnapshots"], 1)
         self.assertEqual(row["coverageStatus"], "données_locales")
 
+    def test_coverage_measures_fields_and_exploitable_history(self):
+        prediction = self.prediction(1)
+        prediction["composition"] = {"missingCount": 1, "missingNames": ["Absent"]}
+        prediction["absenceImpact"] = {"players": [{"name": "Absent"}]}
+        row = backtest.coverage_report([prediction], [{"tid": 17, "name": "Premier League"}])["competitions"][0]
+        self.assertEqual(row["withAbsences"], 1)
+        self.assertEqual(row["with1X2"], 1)
+        self.assertEqual(row["withBtts"], 1)
+        self.assertEqual(row["withOverUnder"], 1)
+        self.assertEqual(row["exploitable"], 1)
+        self.assertEqual(row["historicalStatus"], "exploitable")
+        self.assertIsNotNone(row["lastCollectedAt"])
+
+        late = self.prediction(2, invalid=True)
+        late_row = backtest.coverage_report([late], [{"tid": 17, "name": "Premier League"}])["competitions"][0]
+        self.assertEqual(late_row["exploitable"], 0)
+        self.assertEqual(late_row["historicalStatus"], "données_insuffisantes")
+
+        snapshot_row = backtest.coverage_report(
+            [], [{"tid": 17, "name": "Premier League"}],
+            [{"eventId": 99, "competitionId": 17, "ts": 1767225600}],
+        )["competitions"][0]
+        self.assertEqual(snapshot_row["historicalStatus"], "données_insuffisantes")
+
     def test_validation_metrics_use_paired_samples_and_uncertainty(self):
         predictions = [self.prediction(day, "full" if day <= 4 else "poisson") for day in range(1, 7)]
         predictions[4]["odds"] = {}

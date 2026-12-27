@@ -110,10 +110,13 @@ try {
       byCompetition: { 17: { name: "Premier League", count: 2, model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.3 } } },
       byBookmaker: { winamax_fr: { model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.25 } } },
     },
-    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, withComposition: 4, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, withComposition: 4, withAbsences: 2, with1X2: 6, withBtts: 5, withOverUnder: 4, exploitable: 6, historicalStatus: "exploitable", lastCollectedAt: "2026-01-07T00:00:00+00:00", snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
   assert(backtestHtml.includes("Premier League"));
   assert(backtestHtml.includes("Couverture locale par compétition"));
+  assert(backtestHtml.includes("Audit des champs et de l’historique"));
+  assert(backtestHtml.includes("Exploitables"));
+  assert(backtestHtml.includes("Dernière collecte"));
   assert(backtestHtml.includes("Audit des prédictions"));
   assert(backtestHtml.includes("enregistrée après le coup d’envoi"));
   assert(backtestHtml.includes("Home vs Away"));

@@ -21,6 +21,8 @@ Audit initial à partir du [`cahier des charges`](CAHIER_DES_CHARGES.md). Les ma
 
 Pour chaque compétition, l’audit doit renseigner : nombre de matchs couverts, présence des xG/xGA, compositions, absences, cotes 1X2/BTTS, lignes Over/Under disponibles, historique exploitable et date de dernière collecte.
 
+Le rapport local `/api/backtest` mesure désormais ces compteurs à partir des prédictions et relevés déjà présents : absents, 1X2, BTTS, Over/Under, historique exploitable et dernière collecte. Le bloc **Audit des champs et de l’historique** les affiche par compétition. Ces mesures décrivent uniquement les données locales ; elles ne prouvent pas la couverture externe exhaustive et ne valident aucune licence.
+
 ## Sources actuellement intégrées
 
 | Source | Usage actuel | Horodatage / traçabilité | Licence et action requise |

@@ -496,6 +496,36 @@ def _competition_tid(prediction, by_name):
         return None
 
 
+def _is_odds_pair(pair, first, second):
+    return isinstance(pair, dict) and pair.get(first) is not None and pair.get(second) is not None
+
+
+def _has_odds_pair(odds, key, first, second):
+    return _is_odds_pair(odds.get(key) if isinstance(odds, dict) else None, first, second)
+
+
+def _has_over_under_odds(odds):
+    if not isinstance(odds, dict):
+        return False
+    lines = odds.get("ouLines")
+    if isinstance(lines, dict) and any(_is_odds_pair(pair, "Over", "Under") for pair in lines.values()):
+        return True
+    return _has_odds_pair(odds, "ou25", "Over", "Under")
+
+
+def _has_exploitable_history(prediction):
+    if not prediction.get("settled") or not isinstance(prediction.get("probs"), dict):
+        return False
+    kickoff = parse_timestamp(prediction.get("kickoff"))
+    consulted = parse_timestamp(prediction.get("consultedAt") or prediction.get("recordedAt"))
+    return (
+        kickoff is not None
+        and consulted is not None
+        and consulted < kickoff
+        and parse_score(prediction.get("finalScore")) is not None
+    )
+
+
 def coverage_report(predictions, competitions, snapshots=None):
     competitions = competitions or []
     by_name = {c.get("name"): int(c["tid"]) for c in competitions if c.get("name") and c.get("tid") is not None}
@@ -503,9 +533,11 @@ def coverage_report(predictions, competitions, snapshots=None):
         int(c["tid"]): {
             "tid": int(c["tid"]), "name": c.get("name", ""), "predictions": 0, "settled": 0,
             "withOdds": 0, "withXg": 0, "withBookmakers": 0, "withComposition": 0, "snapshots": 0, "sofaSnapshots": 0,
+            "withAbsences": 0, "with1X2": 0, "withBtts": 0, "withOverUnder": 0, "exploitable": 0,
             "unibetSnapshots": 0, "polymarketSnapshots": 0,
             "firstPrediction": None, "lastPrediction": None,
             "firstSnapshot": None, "lastSnapshot": None,
+            "firstCollectedAt": None, "lastCollectedAt": None,
             "licenceStatus": "à_valider_manuellement",
         }
         for c in competitions if c.get("tid") is not None
@@ -534,9 +566,31 @@ def coverage_report(predictions, competitions, snapshots=None):
             row["withBookmakers"] += 1
         if prediction.get("composition"):
             row["withComposition"] += 1
-        quality = prediction.get("dataQuality") or {}
+        quality = prediction.get("dataQuality") if isinstance(prediction.get("dataQuality"), dict) else {}
         if (quality.get("homeXgCoverage") or 0) > 0 or (quality.get("awayXgCoverage") or 0) > 0:
             row["withXg"] += 1
+        if isinstance(odds, dict) and all(odds.get(key) is not None for key in ("home", "draw", "away")):
+            row["with1X2"] += 1
+        if _has_odds_pair(odds, "btts", "Yes", "No"):
+            row["withBtts"] += 1
+        if _has_over_under_odds(odds):
+            row["withOverUnder"] += 1
+        composition = prediction.get("composition")
+        absence = prediction.get("absenceImpact")
+        has_composition_absences = isinstance(composition, dict) and (
+            (composition.get("missingCount") or 0) > 0 or bool(composition.get("missingNames"))
+        )
+        has_absence_snapshot = isinstance(absence, dict) and bool(absence.get("players"))
+        if has_composition_absences or has_absence_snapshot:
+            row["withAbsences"] += 1
+        if _has_exploitable_history(prediction):
+            row["exploitable"] += 1
+        consulted = parse_timestamp(
+            prediction.get("consultedAt") or prediction.get("recordedAt") or prediction.get("retrievedAt")
+        )
+        if consulted is not None:
+            row["firstCollectedAt"] = consulted if row["firstCollectedAt"] is None else min(row["firstCollectedAt"], consulted)
+            row["lastCollectedAt"] = consulted if row["lastCollectedAt"] is None else max(row["lastCollectedAt"], consulted)
         row["firstPrediction"] = kickoff if row["firstPrediction"] is None else min(row["firstPrediction"], kickoff)
         row["lastPrediction"] = kickoff if row["lastPrediction"] is None else max(row["lastPrediction"], kickoff)
     unmapped_snapshots = 0
@@ -564,12 +618,21 @@ def coverage_report(predictions, competitions, snapshots=None):
         if observed is not None:
             row["firstSnapshot"] = observed if row["firstSnapshot"] is None else min(row["firstSnapshot"], observed)
             row["lastSnapshot"] = observed if row["lastSnapshot"] is None else max(row["lastSnapshot"], observed)
+            row["firstCollectedAt"] = observed if row["firstCollectedAt"] is None else min(row["firstCollectedAt"], observed)
+            row["lastCollectedAt"] = observed if row["lastCollectedAt"] is None else max(row["lastCollectedAt"], observed)
     result = []
     for row in rows.values():
         row["firstPrediction"] = iso_timestamp(row["firstPrediction"])
         row["lastPrediction"] = iso_timestamp(row["lastPrediction"])
         row["firstSnapshot"] = iso_timestamp(row["firstSnapshot"])
         row["lastSnapshot"] = iso_timestamp(row["lastSnapshot"])
+        row["firstCollectedAt"] = iso_timestamp(row["firstCollectedAt"])
+        row["lastCollectedAt"] = iso_timestamp(row["lastCollectedAt"])
+        row["historicalStatus"] = (
+            "exploitable" if row["exploitable"]
+            else "données_insuffisantes" if row["predictions"] or row["snapshots"]
+            else "aucune_donnée_locale"
+        )
         row["coverageStatus"] = "données_locales" if row["predictions"] or row["snapshots"] else "aucune_donnée_locale"
         result.append(row)
     return {"competitions": result, "unmapped": unmapped, "unmappedSnapshots": unmapped_snapshots}
