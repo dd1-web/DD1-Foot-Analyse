@@ -31,6 +31,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Adaptation locale prudente : après au moins 500 prédictions settles dont 150 sur le test, le backtest peut recommander une configuration si elle améliore Brier sans dégrader Log Loss. La recommandation ne change rien automatiquement ; l’activation est manuelle, persistée dans les réglages, avec `full` par défaut.
 - Alerte de changement dans la section Modèle : configuration active et recommandation repliables, titre coloré tant que l’alerte n’est pas consultée, puis retour à la couleur normale.
 - Traçabilité bookmaker : les prédictions conservent les cotes, lignes et dates de mise à jour par bookmaker ; le backtest compare le modèle à chaque bookmaker sur des paires communes et affiche leur couverture.
+- Alertes de compositions : les nouvelles prédictions conservent un snapshot des absents, de leur statut de confirmation et des formations ; la section Modèle affiche une alerte repliée par défaut et le backtest mesure la couverture des compositions. Cette alerte ne bloque pas un pari manuel et ne déclenche aucune exclusion automatique.
 
 ## Règle d’interface durable
 
@@ -44,7 +45,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 |---|---|---|
 | Compétitions couvertes explicitement listées | Implémenté : `competitions.json` partagé client/serveur, avec activation/désactivation | Documenter et mesurer la couverture réelle par compétition |
 | Source et horodatage de chaque donnée | Partiel : métadonnées brutes et bookmakers ajoutés aux nouvelles prédictions et relevés | Étendre la conservation des données brutes aux imports historiques |
-| Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
+| Matchs incomplets signalés | Partiel : couverture xG, alertes de compositions repliées, snapshots dans les nouvelles prédictions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
 | Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 2,5 visible ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
@@ -79,7 +80,7 @@ Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédic
 
 ### Phase 5 — Automatisation globale
 
-Les relevés backend périodiques existent. Le tableau de bord global autonome, les alertes de compositions et les exclusions automatiques restent à développer.
+Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Restent à développer le tableau de bord global autonome et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
 
 ### Phase 6 — Fournisseur payant
 

@@ -129,6 +129,16 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(report["winamax_fr"]["model"]["n"], 1)
         coverage = backtest.coverage_report([prediction], [{"tid": 17, "name": "Premier League"}])
         self.assertEqual(coverage["competitions"][0]["withBookmakers"], 1)
+        self.assertEqual(coverage["competitions"][0]["withComposition"], 0)
+        prediction["composition"] = {
+            "confirmed": True,
+            "missingCount": 1,
+            "missingNames": ["Joueur absent"],
+            "homeFormation": "4-3-3",
+            "awayFormation": "4-4-2",
+        }
+        coverage = backtest.coverage_report([prediction], [{"tid": 17, "name": "Premier League"}])
+        self.assertEqual(coverage["competitions"][0]["withComposition"], 1)
         record["odds"]["bookmakers"]["winamax_fr"]["updated"] = datetime.fromtimestamp(
             record["kickoff"] + 1, tz=timezone.utc,
         ).isoformat()

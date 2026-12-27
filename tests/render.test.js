@@ -76,6 +76,22 @@ try {
   const oddsSnapshot = pf.oddsSnapshotForEvent(ev.id, "2026-01-01T00:00:00Z");
   assert.equal(oddsSnapshot.bookmakers["winamax_fr"].line, 2.5);
   assert.equal(oddsSnapshot.bookmakersObservedAt, "2026-01-01T00:00:00Z");
+  pf.state.detailData.lineups = {
+    confirmed: true,
+    home: { formation: "4-3-3", missingPlayers: [{ player: { name: "Joueur absent" } }] },
+    away: { formation: "4-4-2", missingPlayers: [] },
+  };
+  const compositionSnapshot = pf.compositionSnapshotForEvent(pf.state.detailData.lineups);
+  assert.equal(compositionSnapshot.confirmed, true);
+  assert.equal(compositionSnapshot.missingCount, 1);
+  assert.equal(compositionSnapshot.missingNames[0], "Joueur absent");
+  assert.equal(compositionSnapshot.homeFormation, "4-3-3");
+  const compositionModelHtml = pf.modelSectionHTML(ev, analysis, analysis);
+  assert(compositionModelHtml.includes("Absents confirmés"));
+  assert(compositionModelHtml.includes("Joueur absent"));
+  assert(compositionModelHtml.includes("class=\"composition-alert\""));
+  assert(!compositionModelHtml.includes("<details open"));
+  pf.state.detailData.lineups = null;
   const backtestHtml = pf.backtestHTML({
     status: "ok",
     deployment: { recommendedConfig: "poisson", reason: "Gain validé sur le test" },
@@ -90,7 +106,7 @@ try {
       byCompetition: { 17: { name: "Premier League", count: 2, model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.3 } } },
       byBookmaker: { winamax_fr: { model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.25 } } },
     },
-    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, withComposition: 4, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
   assert(backtestHtml.includes("Premier League"));
   assert(backtestHtml.includes("Couverture locale par compétition"));
@@ -110,6 +126,7 @@ try {
   assert(backtestHtml.includes("Cotes par bookmaker"));
   assert(backtestHtml.includes("winamax_fr"));
   assert(backtestHtml.includes("Avec books"));
+  assert(backtestHtml.includes("Compositions"));
   assert(backtestHtml.includes("licences"));
   const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
   assert(insufficientHtml.includes("Pas assez de données"));
