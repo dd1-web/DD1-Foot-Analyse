@@ -10,23 +10,28 @@ global.localStorage = {
 require("../app.js");
 
 const pf = globalThis.__PF;
-const defaultOrder = ["globalDashboardSection", "betsHistorySection"];
-const reversedOrder = ["betsHistorySection", "globalDashboardSection"];
+const defaultOrder = ["globalDashboardSection", "betsHistorySection", "exportsSection"];
+const reorderedOrder = ["betsHistorySection", "globalDashboardSection", "exportsSection"];
 
 try {
   pf.state.historySectionOrder = null;
   assert.deepEqual(pf.readHistorySectionOrder(), defaultOrder);
   assert.deepEqual(
     pf.normalizeHistorySectionOrder(["betsHistorySection", "unknown", "globalDashboardSection", "betsHistorySection"]),
-    reversedOrder,
+    reorderedOrder,
   );
   assert.deepEqual(pf.moveHistorySection("globalDashboardSection", "up"), defaultOrder);
-  assert.deepEqual(pf.moveHistorySection("globalDashboardSection", "down"), reversedOrder);
-  assert.deepEqual(JSON.parse(store.get("pf_history_section_order")), reversedOrder);
+  assert.deepEqual(pf.moveHistorySection("globalDashboardSection", "down"), reorderedOrder);
+  assert.deepEqual(JSON.parse(store.get("pf_history_section_order")), reorderedOrder);
 
   pf.state.historySectionOrder = null;
-  assert.deepEqual(pf.readHistorySectionOrder(), reversedOrder);
+  assert.deepEqual(pf.readHistorySectionOrder(), reorderedOrder);
   assert.deepEqual(pf.moveHistorySection("globalDashboardSection", "up"), defaultOrder);
+  assert.deepEqual(
+    pf.moveHistorySection("exportsSection", "up"),
+    ["globalDashboardSection", "exportsSection", "betsHistorySection"],
+  );
+  assert.deepEqual(pf.moveHistorySection("exportsSection", "down"), defaultOrder);
 
   store.set("pf_history_section_order", "{invalid");
   pf.state.historySectionOrder = null;
@@ -39,6 +44,12 @@ try {
   const dashboard = pf.globalDashboardHTML([], []);
   assert(dashboard.includes("history-reorder-controls"));
   assert(!dashboard.includes("<details open"));
+  const exportsHtml = pf.exportsSectionHTML([{ id: "bet" }], [{ eventId: 1 }]);
+  assert(exportsHtml.includes("id=\"exportsSection\""));
+  assert(exportsHtml.includes("href=\"/api/bets/export.csv\""));
+  assert(exportsHtml.includes("href=\"/api/predictions/export.csv\""));
+  assert(!exportsHtml.includes("<details open"));
+  assert(!pf.exportsSectionHTML([], []).includes("href=\"/api/bets/export.csv\""));
 
   console.log("history section order tests: OK");
 } catch (err) {

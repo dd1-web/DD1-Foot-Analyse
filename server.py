@@ -821,10 +821,25 @@ def _fr(x, dec=2):
         return ""
 
 
+def _json_cell(value):
+    if value is None:
+        return ""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _active_model_config(record):
+    config = record.get("modelConfig")
+    if isinstance(config, dict):
+        return config.get("activeConfig") or record.get("modelActive") or ""
+    return config or record.get("modelActive") or ""
+
+
 BETS_CSV_COLUMNS = [
     "date_heure_pari", "date_match", "heure_match", "ligue", "domicile", "exterieur", "match",
     "marche", "selection_libelle", "selection", "cote_pris", "mise_eur", "proba_modele_pct",
     "ecart_modele_pct", "source", "statut", "score_final", "cote_cloture", "clv_pct", "pnl_eur", "event_id",
+    "modele_config", "modele_parametres", "modele_version", "source_cote", "cote_observee",
+    "sources_donnees", "bookmakers", "bookmakers_observees", "composition", "absence_modele",
 ]
 
 
@@ -849,6 +864,9 @@ def bets_to_csv(data):
             market_label = f"Over/Under {str(line).replace('.', ',')}" if line is not None else "Over/Under"
         else:
             market_label = market_labels.get(market, market or "")
+        odds = b.get("odds") if isinstance(b.get("odds"), dict) else {}
+        model_config = b.get("modelConfig")
+        active_model = _active_model_config(b)
         w.writerow([
             _iso_to_paris(b.get("createdAt") or ""),
             date_m, heure_m,
@@ -867,6 +885,71 @@ def bets_to_csv(data):
             _fr(b.get("clvPct")),
             _fr(b.get("pnl")),
             b.get("eventId") or "",
+            active_model,
+            _json_cell(model_config),
+            b.get("modelVersion") or "",
+            b.get("oddSource") or odds.get("source") or "",
+            b.get("oddObservedAt") or odds.get("observedAt") or "",
+            _json_cell(b.get("dataSources")),
+            _json_cell(odds.get("bookmakers")),
+            odds.get("bookmakersObservedAt") or "",
+            _json_cell(b.get("composition")),
+            _json_cell(b.get("absenceImpact")),
+        ])
+    return out.getvalue()
+
+
+PREDICTIONS_CSV_COLUMNS = [
+    "event_id", "date_match", "heure_match", "domicile", "exterieur", "match", "ligue",
+    "coup_envoi_timestamp", "consultee_le", "reglee", "score_final", "modele_config",
+    "modele_parametres", "modele_version", "probas_modele", "resultats", "brier",
+    "qualite_donnees", "composition", "absence_modele", "cotes", "bookmakers",
+    "bookmakers_observees",
+]
+
+
+def predictions_to_csv(data):
+    predictions = [p for p in (data or {}).get("predictions") or [] if isinstance(p, dict)]
+    predictions.sort(key=lambda p: p.get("consultedAt") or p.get("recordedAt") or p.get("retrievedAt") or "")
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";")
+    writer.writerow(PREDICTIONS_CSV_COLUMNS)
+    for prediction in predictions:
+        home = prediction.get("home") or prediction.get("homeTeam") or ""
+        away = prediction.get("away") or prediction.get("awayTeam") or ""
+        if isinstance(home, dict):
+            home = home.get("name") or ""
+        if isinstance(away, dict):
+            away = away.get("name") or ""
+        match = prediction.get("match") or (f"{home} vs {away}" if home or away else "")
+        parts = match.split(" vs ")
+        home = home or (parts[0] if parts else "")
+        away = away or (parts[1] if len(parts) > 1 else "")
+        kickoff = prediction.get("kickoff") or prediction.get("eventTime") or 0
+        date_match, _, time_match = _ts_to_paris(kickoff).partition(" ")
+        odds = prediction.get("odds") if isinstance(prediction.get("odds"), dict) else {}
+        model_config = prediction.get("modelConfig")
+        active_model = _active_model_config(prediction)
+        odds_without_books = {key: value for key, value in odds.items() if key not in ("bookmakers", "bookmakersObservedAt")}
+        writer.writerow([
+            prediction.get("eventId") or "",
+            date_match, time_match, home, away, match, prediction.get("competition") or "",
+            kickoff or "",
+            _iso_to_paris(prediction.get("consultedAt") or prediction.get("recordedAt") or prediction.get("retrievedAt") or ""),
+            "oui" if prediction.get("settled") else "non",
+            prediction.get("finalScore") or "",
+            active_model,
+            _json_cell(model_config),
+            prediction.get("modelVersion") or "",
+            _json_cell(prediction.get("probs")),
+            _json_cell(prediction.get("results")),
+            _json_cell(prediction.get("brier")),
+            _json_cell(prediction.get("dataQuality")),
+            _json_cell(prediction.get("composition")),
+            _json_cell(prediction.get("absenceImpact")),
+            _json_cell(odds_without_books),
+            _json_cell(odds.get("bookmakers")),
+            odds.get("bookmakersObservedAt") or "",
         ])
     return out.getvalue()
 
@@ -876,6 +959,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/bets/export.csv":
             self.handle_bets_export()
+        elif path == "/api/predictions/export.csv":
+            self.handle_predictions_export()
         elif path == "/api/bets":
             self.handle_bets_get()
         elif path == "/api/predictions":
@@ -1000,6 +1085,21 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/csv; charset=utf-8")
         self.send_header("Content-Disposition", 'attachment; filename="historique_bets.csv"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_predictions_export(self):
+        try:
+            data = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {"predictions": []}
+        except Exception:
+            data = {"predictions": []}
+        body = predictions_to_csv(data).encode("utf-8-sig")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="predictions.csv"')
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

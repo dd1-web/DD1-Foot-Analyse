@@ -36,7 +36,8 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Alerte d’absence clignotante : au moins deux absents confirmés, chacun avec plus de 75 % des 450 minutes possibles sur les cinq derniers matchs terminés de leur équipe, les non-apparitions comptant pour zéro minute ; sans ce seuil, le badge reste statique. Le clic ouvre **Historique → tableau de bord**, avec les noms, motifs et minutes.
 - Configuration expérimentale `avecAbsents` : collecte paresseuse des minutes avec cache de 24 h, historique équipe avec/sans joueur et validation WOWY chronologique. Elle est inactive par défaut, ne soustrait jamais mécaniquement les xG/90 du joueur et ne s’active manuellement qu’après validation du backtest.
 - Le backtest exige aussi des matchs de test avec probabilités complètes pour la configuration candidate ; un petit sous-échantillon d’absences ne peut pas valider son activation.
-- Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les deux blocs restent repliés par défaut.
+- Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
+- Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
 
 ## Règle d’interface durable
 
@@ -78,7 +79,7 @@ Les ajustements existants sont conservés. Leur apport doit être validé hors �
 
 ### Phase 3 — Cotes et value
 
-La détection de value et les paris Over/Under 1,5 et 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Les nouvelles prédictions conservent les lignes, bookmakers et horodatages ; le backtest expose les métriques par bookmaker dans un bloc replié par défaut. Restent à faire : étendre cette traçabilité aux exports et aux données historiques.
+La détection de value et les paris Over/Under 1,5 et 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Les nouvelles prédictions conservent les lignes, bookmakers et horodatages ; le backtest expose les métriques par bookmaker dans un bloc replié par défaut. Les exports CSV des paris et des prédictions conservent cette traçabilité et les snapshots disponibles. Restent à faire : étendre cette traçabilité aux données historiques.
 
 ### Phase 4 — Backtesting sérieux
 

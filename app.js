@@ -1491,7 +1491,7 @@ function dashboardOpportunities(predictions = predictionsData.predictions, now =
   return output.sort((a, b) => b.candidate.edge - a.candidate.edge);
 }
 
-const HISTORY_SECTION_IDS = ["globalDashboardSection", "betsHistorySection"];
+const HISTORY_SECTION_IDS = ["globalDashboardSection", "betsHistorySection", "exportsSection"];
 const HISTORY_ORDER_KEY = "pf_history_section_order";
 
 function normalizeHistorySectionOrder(value) {
@@ -3552,6 +3552,8 @@ async function saveRecordedBet() {
     modelVersion: recordDraft.modelVersion || MODEL_VERSION,
     modelConfig: recordDraft.modelConfig || null,
     dataSources: recordDraft.dataSources || dataSourcesForRecord(),
+    composition: compositionSnapshotForEvent(d.lineups),
+    absenceImpact: absenceSnapshotForEvent(ev),
     odds: oddFromSource ? recordDraft.odds : null,
     oddSource: oddFromSource ? (recordDraft.odds.source || "SofaScore") : "manual",
     oddObservedAt: oddFromSource ? recordDraft.odds.observedAt : createdAt,
@@ -3705,6 +3707,20 @@ function pnlSparkline(betsAsc) {
     <polyline points="${pts}" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>`;
 }
+function exportsSectionHTML(bets = betsData.bets, predictions = predictionsData.predictions) {
+  return `<details class="section" id="exportsSection">
+    <summary><b>Exports et traçabilité</b>${historyReorderControlsHTML("exportsSection", "exports")}</summary>
+    <div class="history-section-body">
+      <p class="hint">Les CSV conservent le modèle, les sources, les bookmakers, les lignes et leurs horodatages, ainsi que les snapshots de compositions et d’absences disponibles.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${bets.length ? `<a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter les paris (CSV)</a>` : ""}
+        ${predictions.length ? `<a class="btn mini primary" href="/api/predictions/export.csv" download="predictions.csv">Exporter les prédictions (CSV)</a>` : ""}
+        ${!bets.length && !predictions.length ? `<p class="hint">Aucun pari ou prédiction à exporter pour le moment.</p>` : ""}
+      </div>
+    </div>
+  </details>`;
+}
+
 function renderBetsView() {
   const wrap = $("#betsContent");
   if (!wrap) return;
@@ -3851,10 +3867,11 @@ function renderBetsView() {
     <div class="history-section-body">
     <p class="hint">Réorganisez les sections avec les flèches ↑/↓ ; votre ordre est mémorisé sur cet appareil.</p>
     ${storageInfoHTML()}
-    ${bets.length ? `<p style="margin:2px 0 10px"><a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter tous les paris (CSV pour tableur)</a></p>` : ""}
     ${settledAsc.length ? [...settledAsc].reverse().map(betItemHTML).join("") : `<p class="hint">Aucun pari réglé pour le moment — les résultats apparaîtront ici automatiquement après les matchs.</p>`}
     </div>
-  </details>`;
+  </details>
+
+  ${exportsSectionHTML()}`;
   for (const id of readHistorySectionOrder()) {
     const section = wrap.querySelector(`#${id}`);
     if (section) wrap.appendChild(section);
@@ -4200,7 +4217,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

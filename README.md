@@ -43,7 +43,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
 - **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture par compétition, audit temporal des prédictions et recommandation de configuration activable manuellement
-- **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; sections réordonnables avec les flèches ↑/↓ et ordre mémorisé sur l’appareil ; Bankroll reste dans son propre onglet
+- **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; sections réordonnables avec les flèches ↑/↓ et ordre mémorisé sur l’appareil ; section **Exports et traçabilité** repliable ; Bankroll reste dans son propre onglet
 - **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
 - **Traçabilité bookmaker** : cotes, lignes et dates conservées, avec métriques par bookmaker dans un bloc replié par défaut
 - **Météo au stade** : contexte indicatif
@@ -63,7 +63,7 @@ partagé par le client et le backend ; la matrice des sources et licences est da
 ## Données
 
 - Vos paris sont sauvegardés dans `historique_bets.json` (dossier de l'app)
-- Export CSV disponible depuis la vue « Mes paris »
+- Exports CSV des paris et des prédictions depuis **Historique → Exports et traçabilité**, avec modèle, sources, bookmakers, lignes, horodatages et snapshots disponibles
 - Les données de cotes sont relevées toutes les 10 minutes (`odds_snapshots.jsonl`)
 - Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
 - Les minutes des absents sont collectées paresseusement, seulement pour les cartes avec au moins deux absents confirmés, avec un cache de 24 heures ; aucun import massif d’historique n’est déclenché
