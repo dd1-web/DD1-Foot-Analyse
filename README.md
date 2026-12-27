@@ -43,6 +43,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
 - **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture par compétition et recommandation de configuration activable manuellement
+- **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
 - **Météo au stade** : contexte indicatif
 - **Absents et compositions** : informations collectées périodiquement
 

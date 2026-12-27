@@ -28,6 +28,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
 - Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
 - Adaptation locale prudente : après au moins 30 prédictions settles dont 6 sur le test, le backtest peut recommander une configuration si elle améliore Brier sans dégrader Log Loss. La recommandation ne change rien automatiquement ; l’activation est manuelle, persistée dans les réglages, avec `full` par défaut.
+- Alerte de changement dans la section Modèle : configuration active et recommandation repliables, titre coloré tant que l’alerte n’est pas consultée, puis retour à la couleur normale.
 
 ## Matrice des critères du MVP
 

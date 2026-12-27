@@ -45,6 +45,7 @@ try {
   };
   pf.state.oddsByEvent.set(ev.id, odds);
   const modelHtml = pf.modelSectionHTML(ev, analysis, analysis);
+  assert(!modelHtml.includes("Modèle à consulter"));
   const oddsHtml = pf.oddsSectionHTML(ev, analysis, analysis);
   assert(modelHtml.includes("Plus de 1,5 buts"));
   assert(modelHtml.includes("Plus de 3,5 buts"));
@@ -52,7 +53,14 @@ try {
   pf.state.activeModelConfig = "poisson";
   const poissonModelHtml = pf.modelSectionHTML(ev, analysis, analysis);
   assert(poissonModelHtml.includes("Configuration active : Poisson"));
+  assert(poissonModelHtml.includes("Modèle à consulter"));
+  assert(poissonModelHtml.includes("model-title-alert"));
+  assert(poissonModelHtml.includes("data-model-notice-read"));
+  pf.state.modelNoticeSeen = "poisson|full";
+  const readModelHtml = pf.modelSectionHTML(ev, analysis, analysis);
+  assert(!readModelHtml.includes("Modèle à consulter"));
   pf.state.activeModelConfig = "full";
+  pf.state.modelNoticeSeen = "full|full";
   assert(oddsHtml.includes("Over/Under buts"));
   assert(oddsHtml.includes("data-line=\"3.5\""));
   const backtestHtml = pf.backtestHTML({
@@ -72,8 +80,9 @@ try {
   });
   assert(backtestHtml.includes("Premier League"));
   assert(backtestHtml.includes("full"));
+  assert(backtestHtml.includes("Configuration active"));
   assert(backtestHtml.includes("Recommandation"));
-  assert(backtestHtml.includes("Activer poisson"));
+  assert(backtestHtml.includes("Activer Poisson"));
   assert(backtestHtml.includes("Gain validé sur le test"));
   assert(pf.state.activeModelConfig === "full");
   assert(backtestHtml.includes("Unibet 2"));

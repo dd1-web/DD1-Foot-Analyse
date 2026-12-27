@@ -74,6 +74,7 @@ const state = {
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   backtestReport: null,
   activeModelConfig: "full",
+  modelNoticeSeen: "",
   dayOffset: 0,
   leagueFilter: "all",
   search: "",
@@ -639,6 +640,34 @@ const MODEL_VERSION = "xg-poisson-1.0";
 
 function activeModelConfig() {
   return PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
+}
+
+function modelConfigLabel(config) {
+  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération" })[config] || config;
+}
+
+function modelRecommendation() {
+  const deployment = state.backtestReport && state.backtestReport.deployment;
+  return deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
+}
+
+function modelNoticeKey() {
+  return `${activeModelConfig()}|${modelRecommendation()}`;
+}
+
+function modelNoticeUnread(key) {
+  const seen = state.modelNoticeSeen || safeLSGet("pf_model_notice_seen") || "";
+  if (!seen) {
+    state.modelNoticeSeen = key;
+    safeLSSet("pf_model_notice_seen", key);
+    return false;
+  }
+  return seen !== key;
+}
+
+function markModelNoticeRead(key) {
+  state.modelNoticeSeen = key;
+  safeLSSet("pf_model_notice_seen", key);
 }
 
 function activeModelSettings() {
@@ -2387,12 +2416,19 @@ function modelSectionHTML(ev, homeA, awayA) {
   }
 
   const activeConfig = activeModelConfig();
-  const activeLabel = ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération" })[activeConfig] || activeConfig;
+  const activeLabel = modelConfigLabel(activeConfig);
   const weightingNote = activeConfig === "sansPondération" ? "moyennes non pondérées" : "pondération des matchs récents et force des adversaires";
   const seasonNote = activeConfig === "sansSaison" ? "blend saisonnier désactivé" : "blend avec la référence saison en cours (25 %)";
   const rhoNote = activeConfig === "poisson" ? "Poisson sans Dixon-Coles" : activeConfig === "dixon" ? `Dixon-Coles ρ = ${currentRho() || -0.1}` : currentRho() ? `Dixon-Coles ρ = ${currentRho()}` : "Poisson/Dixon-Coles selon les réglages";
+  const recommended = modelRecommendation();
+  const noticeKey = modelNoticeKey();
+  const unreadNotice = modelNoticeUnread(noticeKey);
+  const deployment = state.backtestReport && state.backtestReport.deployment;
+  const recommendationText = deployment ? `Recommandation : ${modelConfigLabel(recommended)}${deployment.reason ? ` — ${deployment.reason}` : ""}` : "Recommandation en cours de chargement.";
+  const configDetails = `<details class="model-config-details"${unreadNotice ? " open" : ""}><summary>Configuration active : ${esc(activeLabel)}</summary><p class="hint">${esc(recommendationText)}</p></details>`;
+  const noticeHtml = unreadNotice ? `<div class="verdict slight model-change-alert"><b>Modèle à consulter</b><br>${esc(`Configuration active : ${activeLabel}. ${recommendationText}`)} <button class="btn mini primary" data-model-notice-read="${esc(noticeKey)}">Voir</button></div>` : "";
   const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
-  const sub = `Configuration active : ${activeLabel} · fenêtres ${hasMulti ? winLabels : primary.label}`;
+  const sub = `Fenêtres ${hasMulti ? winLabels : primary.label}`;
 
   const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
 
@@ -2423,7 +2459,9 @@ function modelSectionHTML(ev, homeA, awayA) {
   }).join("") : "";
 
   return `<section class="section" data-model-box>
-    <h3>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
+    <h3${unreadNotice ? ' class="model-title-alert"' : ""}>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
+    ${noticeHtml}
+    ${configDetails}
     <p class="hint">La recommandation du backtest ne change rien sans ton activation ; la configuration full reste le choix par défaut.</p>
     <p class="hint">Probabilités estimées à partir des xG créés/encaissés (estimations SofaScore), avec ${weightingNote}, <b>stats séparées domicile/extérieur</b> si disponibles, <b>${seasonNote}</b> et ${rhoNote}. Comparées aux probabilités implicites des cotes ; une value reste à confirmer avec ton analyse.</p>
     ${verdict}
@@ -3179,7 +3217,7 @@ function backtestHTML(report) {
   const deployment = report.deployment;
   const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
   const canChangeModel = deployment && recommended !== activeModelConfig();
-  const deploymentHtml = deployment ? `<p class="hint"><b>Recommandation :</b> ${esc(recommended)} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(recommended)}</button>` : ""}` : "";
+  const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
     return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${coverageHtml}${licenceNote}`;
   }
@@ -3341,6 +3379,8 @@ async function init() {
   document.addEventListener("click", e => {
     const rec = e.target.closest("[data-record]");
     if (rec) { openRecordModal(rec.dataset); return; }
+    const notice = e.target.closest("[data-model-notice-read]");
+    if (notice) { markModelNoticeRead(notice.dataset.modelNoticeRead); if (state.detailData) renderDetail(); return; }
     const activate = e.target.closest("[data-activate-model]");
     if (activate) { activateModelConfig(activate.dataset.activateModel).catch(() => {}); return; }
     const del = e.target.closest("[data-del-bet]");
