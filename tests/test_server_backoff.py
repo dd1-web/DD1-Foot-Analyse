@@ -211,6 +211,69 @@ class ServerBackoffTests(unittest.TestCase):
         self.assertIn("pinnacle", row[header.index("bookmakers")])
         self.assertIn("not_required", row[header.index("absence_modele")])
 
+    def import_record(self, event_id=1, **changes):
+        record = {
+            "eventId": event_id,
+            "home": "Home",
+            "away": "Away",
+            "kickoff": 2000,
+            "consultedAt": 1000,
+            "settled": True,
+            "finalScore": "2–1",
+            "probs": {"full": {"home": 0.5, "draw": 0.2, "away": 0.3}},
+        }
+        record.update(changes)
+        return record
+
+    def test_prediction_import_validates_dates_scores_and_probabilities(self):
+        self.assertEqual(self.server.validate_prediction_import(self.import_record())["eventId"], 1)
+        for changes in (
+            {"consultedAt": 3000},
+            {"probs": {}},
+            {"probs": {"full": {"home": 1.5}}},
+            {"finalScore": "invalid"},
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    self.server.validate_prediction_import(self.import_record(**changes))
+        template = json.loads((ROOT / "import_predictions_template.json").read_text(encoding="utf-8"))
+        self.assertEqual(template["predictions"], [])
+        self.assertIn("full", template["example"]["probs"])
+
+    def test_merge_prediction_import_preserves_existing_and_skips_duplicates(self):
+        existing = [self.import_record(1)]
+        incoming = [
+            self.import_record(1),
+            self.import_record(2),
+            self.import_record(3, consultedAt=4000),
+        ]
+        merged, stats = self.server.merge_prediction_import(existing, incoming)
+        self.assertEqual([item["eventId"] for item in merged], [1, 2])
+        self.assertEqual(stats["imported"], 1)
+        self.assertEqual(stats["duplicates"], 1)
+        self.assertEqual(stats["invalid"], 1)
+        self.assertEqual(merged[0], existing[0])
+
+    def test_predictions_import_handler_merges_and_backs_up(self):
+        existing = self.import_record(1)
+        body = json.dumps({"predictions": [self.import_record(1), self.import_record(2)]}).encode()
+        handler = object.__new__(self.server.Handler)
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {"Content-Length": str(len(body))}
+        responses = []
+        handler._send = lambda status, content_type, payload: responses.append((status, json.loads(payload)))
+        target = Path(self.data_dir.name) / "predictions-import.json"
+        target.write_text(json.dumps({"predictions": [existing]}), encoding="utf-8")
+        with patch.object(self.server, "PREDICTIONS_FILE", target):
+            handler.handle_predictions_import()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        backup = json.loads(target.with_name(target.name + ".bak").read_text(encoding="utf-8"))
+        self.assertEqual([item["eventId"] for item in saved["predictions"]], [1, 2])
+        self.assertEqual(backup["predictions"], [existing])
+        self.assertEqual(responses[0][0], 200)
+        self.assertEqual(responses[0][1]["imported"], 1)
+        self.assertEqual(responses[0][1]["duplicates"], 1)
+
     def test_odds_payload_metadata(self):
         payload = self.server.build_odds_payload("Home", "Away", "", None)
         self.assertEqual(payload["source"], "The Odds API")

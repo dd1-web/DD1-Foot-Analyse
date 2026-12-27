@@ -3703,7 +3703,7 @@ function betsSectionIdsForTab(tab) {
     open: ["betsOpenSection"],
     bankroll: ["betsBankrollSection", "betsOddsConfigSection"],
     history: [...HISTORY_SECTION_IDS],
-    model: ["betsModelSection", "backtestSection"],
+    model: ["betsModelSection", "modelImportSection", "backtestSection"],
   }[tab] || [];
 }
 
@@ -3778,6 +3778,57 @@ function pnlSparkline(betsAsc) {
     <polyline points="${pts}" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>`;
 }
+function modelImportSectionHTML() {
+  const controls = BETS_URL ? `<label class="modal-field" style="margin-top:10px">Fichier JSON à importer
+      <input id="importPredictionsFile" type="file" accept=".json,application/json"></label>
+    <button class="btn mini primary" data-import-predictions="1" style="margin-top:8px">Importer le fichier</button>
+    <p id="importPredictionsStatus" class="hint"></p>` : `<p class="hint">L’import nécessite le serveur local actif.</p>`;
+  return `<details class="section model-import-section" id="modelImportSection">
+    <summary><b>Collecte et import de données</b></summary>
+    <div class="history-section-body">
+      <p class="hint">Pour enrichir le backtest, conserve pour chaque match son identifiant, ses équipes, sa compétition, son coup d’envoi, son score et ses sources. Un score brut seul ne suffit pas : ajoute les probabilités du modèle et une consultation antérieure au coup d’envoi.</p>
+      <p class="hint">Le template explique les configurations, les compteurs de qualité xG et les cotes horodatées. L’import fusionne les matchs par identifiant sans réécrire l’existant ; les doublons et les entrées invalides sont signalés.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn mini primary" href="import_predictions_template.json" download="import_predictions_template.json">Télécharger le template JSON</a>
+        <a class="btn mini ghost" href="IMPORT.md" target="_blank" rel="noopener">Guide complet</a>
+      </div>
+      ${controls}
+      <p class="hint">Le cache du téléphone reste borné ; le serveur local peut conserver un grand historique pour ton usage personnel.</p>
+    </div>
+  </details>`;
+}
+
+async function importPredictionsFromUI() {
+  if (!BETS_URL) { showToast("L’import nécessite le serveur local actif"); return; }
+  const input = $("#importPredictionsFile");
+  const file = input && input.files && input.files[0];
+  if (!file) { showToast("Choisis d’abord un fichier JSON"); return; }
+  const status = $("#importPredictionsStatus");
+  if (status) status.textContent = "Import en cours…";
+  try {
+    const body = await file.text();
+    const response = await fetch("/api/predictions/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    await loadPredictions();
+    await loadBacktestReport();
+    loadStorageInfo().catch(() => {});
+    if (!$("#betsView").hidden) renderBetsView();
+    const message = `Import : ${result.imported || 0} ajoutée(s), ${result.duplicates || 0} doublon(s), ${result.invalid || 0} invalide(s).`;
+    const currentStatus = $("#importPredictionsStatus");
+    if (currentStatus) currentStatus.textContent = message;
+    showToast(message);
+  } catch (error) {
+    const currentStatus = $("#importPredictionsStatus");
+    if (currentStatus) currentStatus.textContent = error.message || "Import impossible";
+    showToast(error.message || "Import impossible");
+  }
+}
+
 function exportsSectionHTML(bets = betsData.bets, predictions = predictionsData.predictions) {
   return `<details class="section" id="exportsSection">
     <summary><b>Exports et traçabilité</b>${historyReorderControlsHTML("exportsSection", "exports")}</summary>
@@ -3920,6 +3971,8 @@ function renderBetsView() {
         ${modelDiagnostics(bets).map(dg => `<p class="diag-line diag-${dg.level}">${esc(dg.text)}</p>`).join("")}
       </div>`}
   </section>
+
+  ${modelImportSectionHTML()}
 
   <section class="section" id="backtestSection">
     <h3>Backtest chronologique <span class="sub">validation hors échantillon</span></h3>
@@ -4263,6 +4316,7 @@ async function init() {
     if (activate) { activateModelConfig(activate.dataset.activateModel).catch(() => {}); return; }
     const del = e.target.closest("[data-del-bet]");
     if (del) { deleteBet(del.dataset.delBet); return; }
+    if (e.target.closest("[data-import-predictions]")) { importPredictionsFromUI(); return; }
     if (e.target.closest("[data-save-settings]")) { saveSettingsFromUI(); return; }
     if (e.target.closest("[data-save-odds-config]")) { saveOddsConfigFromUI(); return; }
     if (e.target.closest("[data-clear-odds-key]")) { clearOddsApiKey(); return; }
@@ -4325,7 +4379,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

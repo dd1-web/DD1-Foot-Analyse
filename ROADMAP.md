@@ -23,7 +23,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les valeurs sont masquées lorsque la couverture xG ou les échantillons sont insuffisants.
 - Les textes contredisant le modèle ou les délais de collecte sont corrigés.
 - Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
-- Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
+- Stockage distingué : cache navigateur 15 Mo et miroirs utilisateurs 5 Mo chacun restent bornés ; les relevés serveur sont limités à 40 Mo, tandis que le seuil d’alerte du dossier serveur est de 70 Mo par défaut et configurable. Les fichiers serveur ne sont pas effacés en cas de dépassement ; le propriétaire peut accepter un historique serveur supérieur à 100 Mo pour son usage personnel.
 - Moteur Over/Under étendu à toutes les lignes disponibles pour les probabilités, le backtest, le règlement, l’export CSV et le laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
 - Lignes Over/Under visibles et enregistrables : 1,5 et 2,5 buts ; les autres lignes restent calculées pour le modèle et le backtest mais sont masquées. Les anciens paris ne sont pas supprimés.
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
@@ -42,6 +42,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
 - Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
 - Audit local par compétition dans un bloc replié : absents, 1X2, BTTS, Over/Under, historique exploitable selon les règles temporelles et dernière collecte ; les licences restent à valider manuellement.
+- Collecte et import manuel dans l’onglet **Modèle → Collecte et import de données** : guide [`IMPORT.md`](IMPORT.md), template [`import_predictions_template.json`](import_predictions_template.json), fusion par `eventId`, ignor des doublons, refus des dates post-coup d’envoi et sauvegarde `predictions.json.bak`. Aucun import historique n’est lancé automatiquement.
 - Exclusions automatiques de sécurité : une prédiction sans qualité xG, avec couverture inférieure à 50 % ou avec moins de 5 matchs pour une équipe ne génère aucune opportunité automatique. Les prédictions restent conservées pour le backtest et ne sont pas réécrites.
 
 ## Règle d’interface durable
@@ -76,7 +77,7 @@ La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions son
 
 ### Phase 1 — Prototype statistique gratuit
 
-La base Poisson et les fiches de match existent. Le travail restant est l'import historique reproductible et la conservation des instantanés de données.
+La base Poisson et les fiches de match existent. Le guide [`IMPORT.md`](IMPORT.md), le template JSON et l’import manuel des prédictions sont disponibles dans **Modèle → Collecte et import de données**. Le travail restant est la validation reproductible des imports bruts multi-saisons et la conservation des instantanés de données, sans collecte automatique.
 
 ### Phase 2 — Ajustements
 

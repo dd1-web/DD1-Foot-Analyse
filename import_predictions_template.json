@@ -1,0 +1,89 @@
+{
+  "predictions": [],
+  "notice": "Modèle documentaire : copie example dans predictions pour chaque match, remplace les valeurs d'exemple, puis supprime example si tu veux un fichier d'import pur.",
+  "example": {
+    "eventId": 123456789,
+    "home": "Équipe domicile",
+    "away": "Équipe extérieur",
+    "competition": "Premier League",
+    "competitionId": 17,
+    "kickoff": 1767225600,
+    "eventTime": 1767225600,
+    "consultedAt": "2025-12-31T23:00:00Z",
+    "recordedAt": "2025-12-31T23:00:00Z",
+    "retrievedAt": "2025-12-31T23:00:00Z",
+    "settled": true,
+    "finalScore": "2–1",
+    "modelVersion": "xg-poisson-1.1-absences",
+    "modelConfig": {
+      "activeConfig": "full"
+    },
+    "dataSources": {
+      "statistics": "SofaScore",
+      "odds": "SofaScore"
+    },
+    "dataQuality": {
+      "homeXgCoverage": 5,
+      "awayXgCoverage": 5,
+      "homeMatches": 5,
+      "awayMatches": 5
+    },
+    "probs": {
+      "full": {
+        "home": 0.5,
+        "draw": 0.25,
+        "away": 0.25,
+        "over25": 0.55,
+        "btts": 0.45,
+        "ou": {
+          "1.5": {
+            "over": 0.8,
+            "under": 0.2
+          },
+          "2.5": {
+            "over": 0.55,
+            "under": 0.45
+          },
+          "3.5": {
+            "over": 0.3,
+            "under": 0.7
+          }
+        }
+      },
+      "poisson": null,
+      "dixon": null,
+      "sansSaison": null,
+      "sansPondération": null,
+      "avecAbsents": null
+    },
+    "odds": {
+      "source": "SofaScore",
+      "observedAt": "2025-12-31T23:00:00Z",
+      "home": 2.0,
+      "draw": 3.2,
+      "away": 3.0,
+      "ou25": {
+        "Over": 1.8,
+        "Under": 2.0
+      },
+      "ouLines": {
+        "2.5": {
+          "Over": 1.8,
+          "Under": 2.0
+        }
+      },
+      "btts": {
+        "Yes": 1.7,
+        "No": 2.1
+      }
+    },
+    "composition": {
+      "confirmed": true,
+      "missingCount": 0,
+      "missingNames": []
+    },
+    "absenceImpact": {
+      "status": "not_required"
+    }
+  }
+}

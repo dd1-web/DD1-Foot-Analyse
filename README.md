@@ -43,6 +43,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
 - **Backtest chronologique local et auto-apprentissage validé** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, validation des ajustements (saison, pondération, Dixon-Coles et absents), couverture et audit des champs/historique par compétition, audit temporal des prédictions, évolution automatique après gain confirmé avec retour arrière et export JSON pour analyse externe manuelle
+- **Collecte et import dans l’onglet Modèle** : guide complet, template JSON téléchargeable et import manuel des prédictions avec fusion, contrôle des dates et sauvegarde de l’historique ; aucune collecte ou transmission automatique
 - **Exclusions automatiques de sécurité** : les prédictions sans qualité xG ou avec couverture/historique insuffisant ne génèrent aucune opportunité automatique ; leur historique reste conservé pour le backtest
 - **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; sections réordonnables avec les flèches ↑/↓ et ordre mémorisé sur l’appareil ; section **Exports et traçabilité** repliable ; Bankroll reste dans son propre onglet
 - **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
@@ -65,10 +66,11 @@ partagé par le client et le backend ; la matrice des sources et licences est da
 
 - Vos paris sont sauvegardés dans `historique_bets.json` (dossier de l'app)
 - Exports CSV des paris et des prédictions depuis **Historique → Exports et traçabilité**, avec modèle, sources, bookmakers, lignes, horodatages et snapshots disponibles
+- Guide et template d’import des prédictions dans **Modèle → Collecte et import de données** : [`IMPORT.md`](IMPORT.md) et [`import_predictions_template.json`](import_predictions_template.json)
 - Les données de cotes sont relevées toutes les 10 minutes (`odds_snapshots.jsonl`)
 - Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
 - Les minutes des absents sont collectées paresseusement, seulement pour les cartes avec au moins deux absents confirmés, avec un cache de 24 heures ; aucun import massif d’historique n’est déclenché
-- Le stockage est borné pour rester sous 100 Mo ; la vue « Mes paris » affiche le total et une alerte si les données utilisateur dépassent le budget serveur
+- Le cache navigateur et les miroirs restent bornés ; le serveur local peut conserver un historique plus volumineux pour ton usage personnel, avec alerte de budget. La vue « Mes paris » affiche le total et signale les dépassements sans effacer les données
 - L’auto-apprentissage utilise uniquement les prédictions settles locales et les configurations déjà calculées ; aucun réentraînement sur des données externes et aucune activation sans validation chronologique
 
 ## Sources de données
