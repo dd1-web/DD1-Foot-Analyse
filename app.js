@@ -82,6 +82,7 @@ const state = {
   favorites: new Set(safeLSGet("pf_favs") ? JSON.parse(safeLSGet("pf_favs") || "[]") : []),
   loading: false,
   fixturesState: "loading",    // loading | loaded | error (évite le squelette infini)
+  lastFixturesAt: null,
   detailEventId: null,
   bottomTab: "home",
   xgCount: 5,                  // fenêtre active pour affichage xG (5 ou 10)
@@ -1225,6 +1226,7 @@ async function loadAllFixtures(bypass = false) {
   setStatus(`Chargement des matchs des ${DAY_COUNT} prochains jours…`);
   const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c, bypass)));
   const failures = results.filter(r => r.status === "rejected").length;
+  if (failures < COMPETITIONS.length) state.lastFixturesAt = new Date().toISOString();
   renderDayTabs();
   renderLeagueChips();
   renderList();
@@ -1386,6 +1388,95 @@ function matchCardHTML(ev) {
     ${oddsChipsHTML(ev)}
     <span class="card-note">${polyBadge}${moveBadge}<span data-value-for="${ev.id}">${cv ? `<span class="value-badge" title="Écart modèle xG vs cote (edge) et espérance de rendement (EV)">Valeur ${esc(cv.short)} ${cv.dec.toFixed(2)} (edge +${Math.round(cv.edge * 100)} %${cv.ev !== null && cv.ev !== undefined ? ` · EV ${cv.ev >= 0 ? "+" : ""}${(cv.ev * 100).toFixed(0)} %` : ""})</span>` : ""}</span><span data-note-for="${ev.id}"></span></span>
   </button>`;
+}
+
+function dashboardTimestampMs(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e12 ? numeric * 1000 : numeric;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function predictionModelForDashboard(probs) {
+  if (!probs) return null;
+  const over = { ...(probs.over || {}) };
+  for (const [line, pair] of Object.entries(probs.ou || {})) {
+    if (pair && typeof pair.over === "number") over[line] = pair.over;
+  }
+  return {
+    home: probs.home, draw: probs.draw, away: probs.away,
+    over25: probs.over25, btts: probs.btts,
+    over: Object.keys(over).length ? over : null,
+  };
+}
+
+function predictionQualityForDashboard(prediction) {
+  const quality = prediction && prediction.dataQuality;
+  if (!quality || (quality.homeXgCoverage === undefined && quality.awayXgCoverage === undefined && quality.homeMatches === undefined && quality.awayMatches === undefined)) return null;
+  return {
+    coverage: Math.min(Number(quality.homeXgCoverage) || 0, Number(quality.awayXgCoverage) || 0),
+    nHome: Number(quality.homeMatches) || 0,
+    nAway: Number(quality.awayMatches) || 0,
+  };
+}
+
+function predictionOpportunities(prediction, now = Date.now()) {
+  if (!prediction || prediction.settled) return [];
+  const kickoffMs = dashboardTimestampMs(prediction.kickoff || prediction.eventTime);
+  if (kickoffMs === null || kickoffMs <= now) return [];
+  const consultedMs = dashboardTimestampMs(prediction.consultedAt || prediction.recordedAt || prediction.retrievedAt);
+  if (consultedMs === null || consultedMs >= kickoffMs) return [];
+  const recordedConfig = prediction.modelConfig && typeof prediction.modelConfig === "object" ? prediction.modelConfig.activeConfig : prediction.modelConfig;
+  const config = PRED_CONFIGS.includes(recordedConfig) ? recordedConfig : "full";
+  const probs = prediction.probs && prediction.probs[config];
+  const odds = prediction.odds;
+  if (!probs || !odds) return [];
+  const observedMs = dashboardTimestampMs(odds.observedAt || odds.collectedAt);
+  if (observedMs === null || observedMs >= kickoffMs) return [];
+  const event = state.eventsById.get(Number(prediction.eventId)) || {
+    id: prediction.eventId,
+    homeTeam: { name: prediction.home || "Domicile", shortName: prediction.home || "D" },
+    awayTeam: { name: prediction.away || "Extérieur", shortName: prediction.away || "E" },
+  };
+  if (state.eventsById.has(Number(prediction.eventId)) && !isPreMatchEvent(event, now)) return [];
+  const model = predictionModelForDashboard(probs);
+  if (!model || !hasSufficientData(predictionQualityForDashboard(prediction))) return [];
+  const minEdge = betsData.settings && betsData.settings.minEdge !== undefined ? betsData.settings.minEdge : 0.05;
+  return modelCandidates(event, model, odds).filter(candidate => candidate.edge >= minEdge && candidate.ev !== null && candidate.ev > 0);
+}
+
+function dashboardOpportunities(predictions = predictionsData.predictions, now = Date.now()) {
+  const output = [];
+  for (const prediction of Array.isArray(predictions) ? predictions : []) {
+    for (const candidate of predictionOpportunities(prediction, now)) output.push({ prediction, candidate });
+  }
+  return output.sort((a, b) => b.candidate.edge - a.candidate.edge);
+}
+
+function globalDashboardHTML(predictions = predictionsData.predictions, bets = betsData.bets) {
+  const predictionList = Array.isArray(predictions) ? predictions : [];
+  const betList = Array.isArray(bets) ? bets : [];
+  const upcoming = new Map();
+  for (const list of state.compEvents.values()) {
+    for (const event of list || []) if (isPreMatchEvent(event)) upcoming.set(event.id, event);
+  }
+  const opportunities = dashboardOpportunities(predictionList);
+  const openBets = betList.filter(bet => bet && bet.status === "open").length;
+  const compositionAlerts = [...state.missingByEvent.values()].filter(item => item && item.count > 0).length;
+  const insufficient = predictionList.filter(prediction => prediction && !prediction.settled && !hasSufficientData(predictionQualityForDashboard(prediction))).length;
+  const kpi = (value, label) => `<div class="kpi"><div class="k-val">${value}</div><div class="k-lbl">${label}</div></div>`;
+  const top = opportunities.slice(0, 3).map(({ prediction, candidate }) => {
+    const match = prediction.home && prediction.away ? `${prediction.home} vs ${prediction.away}` : `Match ${prediction.eventId}`;
+    return `<div>${esc(match)} · ${esc(candidate.label)} <span class="sub">edge +${(candidate.edge * 100).toFixed(1).replace(".", ",")} %</span></div>`;
+  }).join("");
+  const freshness = state.lastFixturesAt ? fmtDateTime(state.lastFixturesAt) : "pas encore actualisée";
+  return `<details class="section global-dashboard" id="globalDashboardSection"><summary><b>Tableau de bord global local</b></summary>
+    <p class="hint">Synthèse des données déjà collectées sur cet appareil ; aucune analyse massive ni exclusion automatique.</p>
+    <div class="kpi-row">${kpi(upcoming.size, "Matchs à venir chargés")}${kpi(predictionList.length, "Prédictions locales")}${kpi(opportunities.length, "Opportunités potentielles")}${kpi(openBets, "Paris ouverts")}${kpi(compositionAlerts, "Matchs avec absents connus")}${kpi(insufficient, "Données insuffisantes")}</div>
+    <p class="hint"><b>Fraîcheur :</b> ${esc(freshness)}</p>
+    ${top ? `<div class="hint"><b>À vérifier en priorité :</b>${top}</div>` : `<p class="hint">Aucune opportunité potentielle sur les prédictions pré-match valides.</p>`}
+  </details>`;
 }
 
 function renderList() {
@@ -3009,6 +3100,15 @@ function updateBottomBar() {
   const br = $("#bbBankroll");
   if (br) { const v = currentBankroll(); br.textContent = Math.abs(v) >= 1000 ? (v / 1000).toFixed(2).replace(".", ",") + " k€" : fmtEUR(v); }
 }
+function betsSectionIdsForTab(tab) {
+  return {
+    open: ["betsOpenSection"],
+    bankroll: ["betsBankrollSection", "betsOddsConfigSection"],
+    history: ["globalDashboardSection", "betsHistorySection"],
+    model: ["betsModelSection", "backtestSection"],
+  }[tab] || [];
+}
+
 function goToBottomTab(tab) {
   state.bottomTab = tab;
   if (tab === "home") {
@@ -3018,7 +3118,8 @@ function goToBottomTab(tab) {
     return;
   }
   if ($("#betsView").hidden) openBetsView();
-  const target = { open: "#betsOpenSection", bankroll: "#betsBankrollSection", history: "#betsHistorySection", model: "#betsModelSection" }[tab];
+  else renderBetsView();
+  const target = { open: "#betsOpenSection", bankroll: "#betsBankrollSection", history: "#globalDashboardSection", model: "#betsModelSection" }[tab];
   requestAnimationFrame(() => {
     const el = target && document.querySelector(target);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3218,12 +3319,16 @@ function renderBetsView() {
     ${openBets.length ? openBets.map(betItemHTML).join("") : `<p class="hint">Aucun pari en cours. Ouvrez un match, cliquez sur une cote (par exemple 2,15) ou sur « + Paris » dans le modèle pour l'enregistrer ici.</p>`}
   </section>
 
+  ${globalDashboardHTML()}
+
   <section class="section" id="betsHistorySection">
     <h3>Historique <span class="sub">${settledAsc.length} pari(s) réglé(s) · ${stats.wins} gagné(s) / ${stats.losses} perdu(s)</span></h3>
     ${storageInfoHTML()}
     ${bets.length ? `<p style="margin:2px 0 10px"><a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter tous les paris (CSV pour tableur)</a></p>` : ""}
     ${settledAsc.length ? [...settledAsc].reverse().map(betItemHTML).join("") : `<p class="hint">Aucun pari réglé pour le moment — les résultats apparaîtront ici automatiquement après les matchs.</p>`}
   </section>`;
+  const visibleSections = betsSectionIdsForTab(state.bottomTab);
+  for (const section of wrap.children) section.hidden = !visibleSections.includes(section.id);
   if (BETS_URL) loadOddsConfigIntoUI();
 }
 
@@ -3529,8 +3634,8 @@ async function init() {
   renderDayTabs();
   renderLeagueChips();
   renderList();
-  loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); }).catch(() => {});
-  loadPredictions().then(() => settlePredictions()).catch(() => {});
+  loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
+  loadPredictions().then(() => settlePredictions()).then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
   loadBacktestReport().catch(() => {});
   loadStorageInfo().catch(() => {});
   loadAllFixtures().catch(() => {
@@ -3545,7 +3650,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML });
+  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, betsSectionIdsForTab });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

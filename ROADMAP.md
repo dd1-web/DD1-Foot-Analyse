@@ -39,6 +39,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Pour toute la suite de l’application, les sections et blocs d’analyse doivent être **repliables et repliés par défaut**, sans attribut `open`, pour ne pas encombrer l’écran.
 - Toute nouvelle section, tout nouveau tableau ou tout nouveau bloc d’analyse suit cette règle ; les blocs existants sont convertis progressivement sans changer leurs données.
 - Les alertes explicitement demandées peuvent rester signalées, mais leurs détails restent repliés jusqu’à consultation.
+- Onglets « Mes paris » : Bankroll et ses réglages restent dans l’onglet Bankroll ; Historique contient provisoirement le tableau de bord global local et les paris réglés. Les sections de Historique devront pouvoir être réordonnées par l’utilisateur, avec mémorisation locale de l’ordre choisi.
 
 ## Matrice des critères du MVP
 
@@ -81,7 +82,7 @@ Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédic
 
 ### Phase 5 — Automatisation globale
 
-Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Restent à développer le tableau de bord global autonome et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
+Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Un tableau de bord global local est placé provisoirement dans l’onglet Historique, avec les sections réordonnables prévues pour plus tard. Restent à développer le tableau de bord global autonome complet et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
 
 ### Phase 6 — Fournisseur payant
 
