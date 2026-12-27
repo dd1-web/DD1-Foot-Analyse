@@ -89,7 +89,7 @@ _migrate_data_files()
 BETS_FILE = DATA_DIR / "historique_bets.json"
 PREDICTIONS_FILE = DATA_DIR / "predictions.json"  # prédictions auto par fiche consultée (§13.4, §16 CdC)
 LEGACY_BETS_FILE = DATA_DIR / "bets.json"  # ancien nom, migré au démarrage
-BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125}, "bets": []}
+BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge": 0.05, "kellyFrac": 0.125, "activeModelConfig": "full"}, "bets": []}
 
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
@@ -923,6 +923,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not isinstance(data, dict) or not isinstance(data.get("bets"), list):
                 raise ValueError("format invalide")
             settings = data.get("settings") or {}
+            active_model_config = settings.get("activeModelConfig")
+            if active_model_config not in backtest.CONFIGS:
+                active_model_config = "full"
             clean = {
                 "settings": {
                     "startBankroll": float(settings.get("startBankroll", 1000)),
@@ -930,6 +933,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "minEdge": min(0.5, max(0.0, float(settings.get("minEdge", 0.05)))),
                     "kellyFrac": min(1.0, max(0.05, float(settings.get("kellyFrac", 0.125)))),
                     "dcRho": min(0.5, max(-0.5, float(settings.get("dcRho", 0.0)))),
+                    "activeModelConfig": active_model_config,
                 },
                 "bets": data["bets"][:5000],
             }
