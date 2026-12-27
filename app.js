@@ -85,6 +85,7 @@ const state = {
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   backtestReport: null,
+  betsDataLoaded: false,
   activeModelConfig: "full",
   modelNoticeSeen: "",
   dayOffset: 0,
@@ -599,7 +600,7 @@ function cachedValueFor(ev) {
 const BETS_URL = (typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:")) ? "/api/bets" : null;
 const MOVES_URL = BETS_URL ? "/api/moves" : null;       // mouvements de cotes relevés par le serveur
 const CLOSING_URL = BETS_URL ? "/api/closing" : null;   // dernière cote avant le coup d'envoi (CLV)
-let betsData = { settings: { startBankroll: 1000, defaultStake: 20, minEdge: 0.05, kellyFrac: 0.125, dcRho: 0 }, bets: [] };
+let betsData = { settings: { startBankroll: 1000, defaultStake: 20, minEdge: 0.05, kellyFrac: 0.125, dcRho: 0, autoEvolution: true, modelEvolution: [], activeModelValidation: null }, bets: [] };
 let recordDraft = null;
 
 function normalizeBetsData(d) {
@@ -612,6 +613,13 @@ function normalizeBetsData(d) {
       kellyFrac: Math.min(1, Math.max(0.05, num(st.kellyFrac) ?? 0.125)),
       dcRho: Math.min(0.5, Math.max(-0.5, num(st.dcRho) ?? 0)),
       activeModelConfig: PRED_CONFIGS.includes(st.activeModelConfig) ? st.activeModelConfig : "full",
+      autoEvolution: st.autoEvolution !== false,
+      modelEvolution: Array.isArray(st.modelEvolution) ? st.modelEvolution.filter(item => item && typeof item === "object").slice(-50) : [],
+      activeModelValidation: st.activeModelValidation && typeof st.activeModelValidation === "object" && PRED_CONFIGS.includes(st.activeModelValidation.config) && st.activeModelValidation.status === "validated" && st.activeModelValidation.at ? {
+        config: st.activeModelValidation.config,
+        status: "validated",
+        at: st.activeModelValidation.at || null,
+      } : null,
     },
     bets: (d && Array.isArray(d.bets)) ? d.bets.filter(b => b && typeof b === "object") : [],
   };
@@ -623,6 +631,7 @@ async function loadBetsData() {
       if (r.ok) {
         betsData = normalizeBetsData(await r.json());
         state.activeModelConfig = betsData.settings.activeModelConfig;
+        state.betsDataLoaded = true;
         safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
         return betsData;
       }
@@ -631,6 +640,7 @@ async function loadBetsData() {
   const ls = safeLSGetMirror("dd1_bets_v1");
   if (ls) { try { betsData = normalizeBetsData(JSON.parse(ls)); } catch (_) {} }
   state.activeModelConfig = betsData.settings.activeModelConfig;
+  state.betsDataLoaded = true;
   return betsData;
 }
 async function saveBetsData() {
@@ -638,25 +648,63 @@ async function saveBetsData() {
   if (BETS_URL) {
     try { await fetch(BETS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(betsData) }); } catch (_) {}
   }
-  updateBetsBadge();
-  updateBottomBar();
+  if (typeof document !== "undefined") {
+    updateBetsBadge();
+    updateBottomBar();
+  }
 }
 
 async function activateModelConfig(config) {
   if (!PRED_CONFIGS.includes(config)) return;
-  if (config === "avecAbsents") {
-    const deployment = state.backtestReport && state.backtestReport.deployment;
-    if (!deployment || deployment.status !== "validated" || deployment.recommendedConfig !== "avecAbsents") {
-      showToast("Le modèle avec absences doit être validé par le backtest avant activation.");
-      return;
-    }
+  if (config === "avecAbsents" && !hasValidatedAbsenceModel()) {
+    showToast("Le modèle avec absences doit être validé par le backtest avant activation.");
+    return;
   }
   betsData.settings.activeModelConfig = config;
+  betsData.settings.activeModelValidation = config === "avecAbsents" ? {
+    config,
+    status: "validated",
+    at: new Date().toISOString(),
+  } : null;
   state.activeModelConfig = config;
   await saveBetsData();
   if (state.detailData) renderDetail();
   if (!$("#betsView").hidden) renderBetsView();
   showToast(`Configuration ${config} activée`);
+}
+
+async function applyAutomaticEvolution(report) {
+  const decision = report && report.autoEvolution;
+  if (!decision || betsData.settings.autoEvolution === false) return false;
+  if (decision.status !== "validated" || !["activate", "rollback"].includes(decision.action)) return false;
+  const next = decision.toConfig;
+  if (!PRED_CONFIGS.includes(next)) return false;
+  if (next === "avecAbsents" && (!Number.isFinite(decision.candidateTestMatches) || decision.candidateTestMatches < MIN_ABSENCE_VALIDATION_MATCHES)) return false;
+  if (decision.fromConfig !== state.activeModelConfig || next === state.activeModelConfig) return false;
+  const previous = state.activeModelConfig;
+  const changedAt = new Date().toISOString();
+  state.activeModelConfig = next;
+  betsData.settings.activeModelConfig = next;
+  betsData.settings.activeModelValidation = next === "avecAbsents" ? {
+    config: next,
+    status: "validated",
+    at: changedAt,
+  } : null;
+  const history = Array.isArray(betsData.settings.modelEvolution) ? betsData.settings.modelEvolution : [];
+  history.push({
+    at: changedAt,
+    from: previous,
+    to: next,
+    action: decision.action,
+    reason: decision.reason || "",
+    totalMatches: report.validPredictions ?? decision.totalMatches ?? null,
+    testMatches: (report.test && report.test.count) ?? decision.testMatches ?? null,
+    deltaBrier: Number.isFinite(decision.deltaBrier) ? decision.deltaBrier : null,
+    deltaLogLoss: Number.isFinite(decision.deltaLogLoss) ? decision.deltaLogLoss : null,
+  });
+  betsData.settings.modelEvolution = history.slice(-50);
+  await saveBetsData();
+  return true;
 }
 
 /* ================= Prédictions automatiques (§13.4, §16 CdC) =================
@@ -668,14 +716,22 @@ async function activateModelConfig(config) {
 const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"];
+const MIN_ABSENCE_VALIDATION_MATCHES = 150;
 const MODEL_VERSION = "xg-poisson-1.1-absences";
+
+function hasValidatedAbsenceModel() {
+  const report = state.backtestReport;
+  const deployment = report && report.deployment;
+  if (deployment && deployment.status === "validated" && deployment.recommendedConfig === "avecAbsents") return true;
+  const automatic = report && report.autoEvolution;
+  if (automatic && automatic.status === "validated" && automatic.toConfig === "avecAbsents" && automatic.candidateTestMatches >= MIN_ABSENCE_VALIDATION_MATCHES) return true;
+  const validation = betsData.settings.activeModelValidation;
+  return !!(validation && validation.config === "avecAbsents" && validation.status === "validated" && validation.at);
+}
 
 function activeModelConfig() {
   const config = PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
-  if (config === "avecAbsents") {
-    const deployment = state.backtestReport && state.backtestReport.deployment;
-    if (!deployment || deployment.status !== "validated" || deployment.recommendedConfig !== "avecAbsents") return "full";
-  }
+  if (config === "avecAbsents" && !hasValidatedAbsenceModel()) return "full";
   return config;
 }
 
@@ -693,6 +749,7 @@ function modelNoticeKey() {
 }
 
 function modelNoticeUnread(key) {
+  if (betsData.settings.autoEvolution !== false && state.backtestReport && state.backtestReport.autoEvolution) return false;
   const seen = state.modelNoticeSeen || safeLSGet("pf_model_notice_seen") || "";
   if (!seen) {
     state.modelNoticeSeen = key;
@@ -944,7 +1001,10 @@ async function settlePredictions() {
       changed = true;
     } catch (_) { /* on réessaiera au prochain passage */ }
   }
-  if (changed) await savePredictions();
+  if (changed) {
+    await savePredictions();
+    loadBacktestReport().catch(() => {});
+  }
 }
 
 /* Stats de calibration + ablation sur TOUTES les prédictions réglées (§7.5,
@@ -3893,18 +3953,32 @@ const ODDS_CONFIG_URL = BETS_URL ? "/api/odds-config" : null;
 const ODDS_QUOTA_URL = BETS_URL ? "/api/odds-quota" : null;
 const STORAGE_URL = BETS_URL ? "/api/storage" : null;
 const BACKTEST_URL = BETS_URL ? "/api/backtest" : null;
+let backtestReportLoading = false;
+let backtestReportQueued = false;
 
 async function loadBacktestReport() {
-  if (!BACKTEST_URL) return;
+  if (!BACKTEST_URL || !state.betsDataLoaded) return;
+  if (backtestReportLoading) {
+    backtestReportQueued = true;
+    return;
+  }
+  backtestReportLoading = true;
   try {
     const r = await fetch(BACKTEST_URL, { cache: "no-store" });
     if (r.ok) {
       const report = await r.json();
       state.backtestReport = report;
+      await applyAutomaticEvolution(report);
       if (state.detailData) renderDetail();
       if (!$("#betsView").hidden) renderBetsView();
     }
-  } catch (_) {}
+  } catch (_) {} finally {
+    backtestReportLoading = false;
+    if (backtestReportQueued) {
+      backtestReportQueued = false;
+      loadBacktestReport().catch(() => {});
+    }
+  }
 }
 
 function backtestCalibrationHTML(bins) {
@@ -3976,7 +4050,8 @@ function backtestHTML(report) {
   const auditHtml = backtestAuditHTML(report.predictionAudit);
   const deployment = report.deployment;
   const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
-  const canChangeModel = deployment && recommended !== activeModelConfig();
+  const autoEvolution = betsData.settings.autoEvolution !== false && report.autoEvolution;
+  const canChangeModel = !autoEvolution && deployment && recommended !== activeModelConfig();
   const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
     return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${licenceNote}`;
@@ -4204,9 +4279,10 @@ async function init() {
   renderDayTabs();
   renderLeagueChips();
   renderList();
-  loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
+  loadBetsData().then(() => settleOpenBets()).then(() => {
+    updateBetsBadge(); updateBottomBar(); if (!$("#betsView").hidden) renderBetsView();
+  }).catch(() => {}).finally(() => loadBacktestReport().catch(() => {}));
   loadPredictions().then(() => settlePredictions()).then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
-  loadBacktestReport().catch(() => {});
   loadStorageInfo().catch(() => {});
   loadAllFixtures().catch(() => {
     state.fixturesState = "error";
@@ -4220,7 +4296,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

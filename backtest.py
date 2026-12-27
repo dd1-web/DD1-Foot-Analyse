@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 
 CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"]
+AUTO_EVOLUTION_CONFIGS = list(CONFIGS)
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
 MIN_DEPLOY_TOTAL = 500
 MIN_DEPLOY_TEST = 150
@@ -486,6 +487,90 @@ def deployment_decision(records, test, selected):
     }
 
 
+def _evolution_option(test, baseline_config, candidate_config):
+    if baseline_config == candidate_config or candidate_config not in AUTO_EVOLUTION_CONFIGS:
+        return None
+    matches = complete_pair_match_count(test, baseline_config, candidate_config)
+    if matches < MIN_DEPLOY_TEST:
+        return None
+    baseline, candidate = paired_metric(test, baseline_config, candidate_config, issues=BASE_ISSUES)
+    if not baseline["n"] or not candidate["n"]:
+        return None
+    improved = (
+        candidate["brier"] <= baseline["brier"] - MIN_DEPLOY_BRIER_IMPROVEMENT
+        and candidate["logLoss"] <= baseline["logLoss"]
+    )
+    return {
+        "fromConfig": baseline_config,
+        "toConfig": candidate_config,
+        "candidateTestMatches": matches,
+        "baseline": baseline,
+        "candidate": candidate,
+        "deltaBrier": candidate["brier"] - baseline["brier"],
+        "deltaLogLoss": candidate["logLoss"] - baseline["logLoss"],
+        "improved": improved,
+    }
+
+
+def automatic_evolution_decision(records, test, selected, active_config="full"):
+    summary = {
+        "fromConfig": active_config,
+        "toConfig": active_config,
+        "selectedConfig": selected,
+        "action": "none",
+        "status": "insufficient_data",
+        "totalMatches": len(records),
+        "testMatches": len(test),
+    }
+    if len(records) < MIN_DEPLOY_TOTAL or len(test) < MIN_DEPLOY_TEST:
+        return {
+            **summary,
+            "reason": f"Au moins {MIN_DEPLOY_TOTAL} prédictions settles au total et {MIN_DEPLOY_TEST} sur le test sont nécessaires.",
+        }
+    if active_config not in CONFIGS:
+        return {**summary, "reason": "Configuration active inconnue ; aucune évolution automatique."}
+    candidates = []
+    if selected in AUTO_EVOLUTION_CONFIGS and selected != active_config:
+        option = _evolution_option(test, active_config, selected)
+        if option and option["improved"]:
+            candidates.append(option)
+    if active_config != "full":
+        option = _evolution_option(test, active_config, "full")
+        if option and option["improved"]:
+            candidates.append(option)
+    if not candidates:
+        return {
+            **summary,
+            "status": "stable" if selected == active_config else "not_retained",
+            "reason": "Aucune configuration ne présente un gain suffisant par rapport à la configuration active.",
+        }
+    best = min(
+        candidates,
+        key=lambda option: (
+            option["candidate"]["brier"],
+            option["candidate"]["logLoss"],
+            option["toConfig"] == "full",
+        ),
+    )
+    action = "rollback" if best["toConfig"] == "full" and active_config != "full" else "activate"
+    return {
+        **summary,
+        "action": action,
+        "status": "validated",
+        "toConfig": best["toConfig"],
+        "candidateTestMatches": best["candidateTestMatches"],
+        "baseline": best["baseline"],
+        "candidate": best["candidate"],
+        "deltaBrier": best["deltaBrier"],
+        "deltaLogLoss": best["deltaLogLoss"],
+        "reason": (
+            f"Retour arrière vers full validé : gain Brier et Log Loss non dégradé sur le test."
+            if action == "rollback" else
+            f"Activation automatique validée de {best['toConfig']} : gain Brier et Log Loss non dégradé sur le test."
+        ),
+    }
+
+
 def _competition_tid(prediction, by_name):
     tid = prediction.get("competitionId")
     if tid is None:
@@ -638,7 +723,7 @@ def coverage_report(predictions, competitions, snapshots=None):
     return {"competitions": result, "unmapped": unmapped, "unmappedSnapshots": unmapped_snapshots}
 
 
-def build_backtest_report(predictions, competitions=None, snapshots=None):
+def build_backtest_report(predictions, competitions=None, snapshots=None, active_config="full"):
     records, invalid = prepare_records(predictions)
     prediction_audit = audit_predictions(predictions)
     coverage = coverage_report(predictions, competitions, snapshots)
@@ -652,6 +737,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "predictionAudit": prediction_audit,
             "coverage": coverage,
             "deployment": deployment,
+            "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
         }
     test_count = max(1, round(len(records) * 0.3))
     test_count = min(test_count, len(records) - 2)
@@ -672,6 +758,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "predictionAudit": prediction_audit,
             "coverage": coverage,
             "deployment": deployment,
+            "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
         }
     selected = min(selection, key=lambda config: (selection[config]["brier"], selection[config]["logLoss"], CONFIGS.index(config)))
     issues = set()
@@ -718,11 +805,13 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
         }
     by_competition = dict(sorted(by_competition.items(), key=lambda item: item[1]["name"]))
     deployment = deployment_decision(records, test, selected)
+    auto_evolution = automatic_evolution_decision(records, test, selected, active_config)
     return {
         "status": "ok",
         "method": "chronological_holdout_v2",
         "uncertaintyMethod": "IC95 approximatifs pour les pertes ; intervalle de Wilson pour le taux observé",
         "deployment": deployment,
+        "autoEvolution": auto_evolution,
         "validPredictions": len(records),
         "invalidPredictions": invalid,
         "predictionAudit": prediction_audit,

@@ -42,13 +42,13 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
-- **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture et audit des champs/historique par compétition, audit temporal des prédictions et recommandation de configuration activable manuellement
+- **Backtest chronologique local et auto-apprentissage validé** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture et audit des champs/historique par compétition, audit temporal des prédictions et évolution automatique des configurations après gain confirmé, avec retour arrière
 - **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; sections réordonnables avec les flèches ↑/↓ et ordre mémorisé sur l’appareil ; section **Exports et traçabilité** repliable ; Bankroll reste dans son propre onglet
 - **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
 - **Traçabilité bookmaker** : cotes, lignes et dates conservées, avec métriques par bookmaker dans un bloc replié par défaut
 - **Météo au stade** : contexte indicatif
 - **Absents et compositions** : alerte clignotante si au moins deux absents confirmés ont chacun joué plus de 75 % des 450 minutes possibles sur les cinq derniers matchs terminés de leur équipe ; le badge ouvre le détail dans **Historique → tableau de bord**
-- **Configuration expérimentale `avecAbsents`** : collecte paresseuse et cache de 24 h pour les minutes, analyse WOWY avec/sans joueur et validation chronologique ; elle reste inactive par défaut et ne peut être activée manuellement qu’après validation du backtest
+- **Configuration `avecAbsents`** : collecte paresseuse et cache de 24 h pour les minutes, analyse WOWY avec/sans joueur et comparaison automatique avec les autres versions après validation chronologique ; elle peut être activée ou retirée automatiquement seulement si le gain est confirmé, avec un historique discret
 
 ## Configuration
 
@@ -68,6 +68,7 @@ partagé par le client et le backend ; la matrice des sources et licences est da
 - Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
 - Les minutes des absents sont collectées paresseusement, seulement pour les cartes avec au moins deux absents confirmés, avec un cache de 24 heures ; aucun import massif d’historique n’est déclenché
 - Le stockage est borné pour rester sous 100 Mo ; la vue « Mes paris » affiche le total et une alerte si les données utilisateur dépassent le budget serveur
+- L’auto-apprentissage utilise uniquement les prédictions settles locales et les configurations déjà calculées ; aucun réentraînement sur des données externes et aucune activation sans validation chronologique
 
 ## Sources de données
 
