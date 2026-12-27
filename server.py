@@ -10,6 +10,7 @@ qui aboutit, et le navigateur ne parle qu'à 127.0.0.1.
 
 Lancement : python3 server.py   (port 8080, comme http.server)
 """
+import backtest
 import calendar
 import csv
 import gzip
@@ -42,6 +43,29 @@ UPSTREAM = "https://www.sofascore.com"
 # touche pas ce dossier. Les paris ne sont supprimés que sur action explicite
 # de l'utilisateur. Surchargeable via la variable d'environnement DD1_DATA_DIR.
 APP_DIR = Path(__file__).resolve().parent
+COMPETITIONS_FILE = APP_DIR / "competitions.json"
+
+
+def load_competitions_config():
+    try:
+        data = json.loads(COMPETITIONS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return None
+        clean = []
+        for competition in data:
+            if not isinstance(competition, dict) or not competition.get("name"):
+                continue
+            try:
+                tid = int(competition["tid"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            clean.append({**competition, "tid": tid})
+        return clean
+    except Exception:
+        return None
+
+
+COMPETITIONS_CONFIG = load_competitions_config()
 DATA_DIR = Path(os.environ.get("DD1_DATA_DIR") or (Path.home() / ".dd1-data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -70,11 +94,54 @@ BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
 SNAPSHOT_FILE = DATA_DIR / "odds_snapshots.jsonl"
-LEAGUE_IDS = [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015]
+SNAPSHOT_MAX_BYTES = 40 * 1024 * 1024
+DATA_BUDGET_BYTES = 70 * 1024 * 1024
+LEAGUE_IDS = ([int(c["tid"]) for c in COMPETITIONS_CONFIG if c.get("enabled", True)]
+              if COMPETITIONS_CONFIG is not None else [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015])
 POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
 POLL_HORIZON = 48 * 3600     # matchs dans les prochaines 48 h
 SNAP_LOCK = threading.Lock()
 LAST_ODDS = {}               # eventId -> dernier relevé combiné {"s": sofa, "u": unibet}
+UPSTREAM_BACKOFF_BASE = POLL_INTERVAL
+UPSTREAM_BACKOFF_MAX = 60 * 60
+_UPSTREAM_BACKOFF = {}
+_UPSTREAM_BACKOFF_LOCK = threading.Lock()
+
+
+class UpstreamBackoffError(RuntimeError):
+    pass
+
+
+def _upstream_key(target):
+    return urlparse(target).netloc or target
+
+
+def _check_upstream_backoff(target):
+    key = _upstream_key(target)
+    with _UPSTREAM_BACKOFF_LOCK:
+        until = _UPSTREAM_BACKOFF.get(key, (0, 0))[0]
+    if until > time.time():
+        raise UpstreamBackoffError(f"upstream backoff active for {key}")
+    return key
+
+
+def _set_upstream_backoff(key):
+    with _UPSTREAM_BACKOFF_LOCK:
+        _, count = _UPSTREAM_BACKOFF.get(key, (0, 0))
+        delay = min(UPSTREAM_BACKOFF_BASE * (2 ** min(count, 6)), UPSTREAM_BACKOFF_MAX)
+        _UPSTREAM_BACKOFF[key] = (time.time() + delay, count + 1)
+
+
+def _clear_upstream_backoff(key):
+    with _UPSTREAM_BACKOFF_LOCK:
+        _UPSTREAM_BACKOFF.pop(key, None)
+
+
+def _refresh_seconds(value):
+    try:
+        return max(POLL_INTERVAL, int(value or POLL_INTERVAL))
+    except (TypeError, ValueError):
+        return POLL_INTERVAL
 
 
 # =============================================================================
@@ -124,27 +191,34 @@ def load_odds_cfg():
 
 def _odds_fetch(url):
     """GET The Odds API with gzip; update quota headers."""
+    key = _check_upstream_backoff(url)
     req = urllib.request.Request(url, headers={
         "User-Agent": "DD1FootAnalyse/1.0 (local; personal paper trading)",
         "Accept": "application/json",
         "Accept-Encoding": "gzip",
     })
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        raw = resp.read()
-        encoding = (resp.headers.get("Content-Encoding") or "").lower()
-        if encoding == "gzip":
-            raw = gzip.decompress(raw)
-        remaining = resp.headers.get("x-requests-remaining")
-        used = resp.headers.get("x-requests-used")
-        last = resp.headers.get("x-requests-last")
-        if remaining is not None:
-            try:
-                _odds_quota["remaining"] = int(remaining)
-                _odds_quota["used"] = int(used) if used else None
-                _odds_quota["last"] = int(last) if last else None
-            except ValueError:
-                pass
-        return json.loads(raw.decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+            encoding = (resp.headers.get("Content-Encoding") or "").lower()
+            if encoding == "gzip":
+                raw = gzip.decompress(raw)
+            remaining = resp.headers.get("x-requests-remaining")
+            used = resp.headers.get("x-requests-used")
+            last = resp.headers.get("x-requests-last")
+            if remaining is not None:
+                try:
+                    _odds_quota["remaining"] = int(remaining)
+                    _odds_quota["used"] = int(used) if used else None
+                    _odds_quota["last"] = int(last) if last else None
+                except ValueError:
+                    pass
+            _clear_upstream_backoff(key)
+            return json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 429):
+            _set_upstream_backoff(key)
+        raise
 
 def fetch_odds_for_sport(sport_key, force=False):
     """Fetch + cache odds for one sport. Costs ~2 credits (h2h+totals) per call.
@@ -158,7 +232,7 @@ def fetch_odds_for_sport(sport_key, force=False):
     key = cfg.get("apiKey") or ""
     if not key:
         return None
-    ttl = int(cfg.get("cacheTtlSec") or 600)
+    ttl = _refresh_seconds(cfg.get("cacheTtlSec"))
     now = time.time()
     cached = _odds_mem_cache.get(sport_key)
     if not force and cached and now - cached["ts"] < ttl:
@@ -313,6 +387,8 @@ def build_odds_payload(home, away, commence_iso, sport_key):
         "best": best,
         "pinnacle": pin,
         "quota": dict(_odds_quota),
+        "source": "The Odds API",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -333,6 +409,9 @@ KAMBI_PATHS = {
     679: "football/europa_league",
     17015: "football/conference_league",
 }
+if COMPETITIONS_CONFIG:
+    SOFA_TO_ODDS_SPORT = {int(c["tid"]): c["oddsSport"] for c in COMPETITIONS_CONFIG if c.get("oddsSport")}
+    KAMBI_PATHS = {int(c["tid"]): c["kambiPath"] for c in COMPETITIONS_CONFIG if c.get("kambiPath")}
 _KAMBI_CACHE = {}            # chemin -> (ts, liste parsée)
 _POLY_CACHE = {}             # (date_min, date_max) -> (ts, événements bulk Gamma)
 
@@ -352,7 +431,9 @@ def fetch_upstream(path):
 def _fetch_url(target, referer=None):
     """GET <target> en essayant les profils d'accès.
     Retourne (status, content_type, body). Lève la dernière erreur réseau si tout échoue."""
+    key = _check_upstream_backoff(target)
     last_error = None
+    blocked = False
     for ua in USER_AGENTS:
         headers = {
             "User-Agent": ua,
@@ -368,10 +449,12 @@ def _fetch_url(target, referer=None):
                 body = resp.read()
                 if (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
                     body = gzip.decompress(body)
+                _clear_upstream_backoff(key)
                 return resp.status, resp.headers.get("Content-Type", "application/json"), body
         except urllib.error.HTTPError as e:
             last_error = e
             if e.code in (401, 403, 429):
+                blocked = True
                 continue  # défi ou limite : profil suivant
             try:
                 body = e.read()
@@ -383,6 +466,9 @@ def _fetch_url(target, referer=None):
         except Exception as e:
             last_error = e
             continue
+    if blocked:
+        _set_upstream_backoff(key)
+        raise UpstreamBackoffError(f"upstream blocked for {key}") from last_error
     raise last_error or RuntimeError("upstream inaccessible")
 
 
@@ -474,12 +560,12 @@ def parse_kambi_list(data):
 
 
 def fetch_kambi_for_league(tid):
-    """Cotes Unibet (Kambi) d'une compétition, cache mémoire 4 min."""
+    """Cotes Unibet (Kambi) d'une compétition, cache mémoire 10 min."""
     path = KAMBI_PATHS.get(tid)
     if not path:
         return []
     now = time.time()
-    if path in _KAMBI_CACHE and now - _KAMBI_CACHE[path][0] < 240:
+    if path in _KAMBI_CACHE and now - _KAMBI_CACHE[path][0] < POLL_INTERVAL:
         return _KAMBI_CACHE[path][1]
     url = f"{KAMBI_BASE}/listView/{path}.json?lang=fr_BE&market=BE&channel_id=1"
     _, _, body = _fetch_url(url, referer="https://www.unibet.be/")
@@ -509,7 +595,7 @@ def fetch_polymarket_bulk(start_d, end_d):
     """Événements soccer Polymarket (sans clé) sur la fenêtre, paginé, cache 10 min."""
     key = (start_d, end_d)
     now = time.time()
-    if key in _POLY_CACHE and now - _POLY_CACHE[key][0] < 600 and _POLY_CACHE[key][1]:
+    if key in _POLY_CACHE and now - _POLY_CACHE[key][0] < POLL_INTERVAL and _POLY_CACHE[key][1]:
         return _POLY_CACHE[key][1]
     bulk = []
     for offset in (0, 100, 200, 300, 400):
@@ -588,15 +674,21 @@ def read_snapshots():
 
 
 def prune_snapshots(rows):
-    """Garde 45 jours d'historique (le reste sert peu) et réécrit le fichier si besoin."""
+    """Limite l'historique dérivé à 45 jours et 40 Mo, sans toucher aux paris."""
     cutoff = time.time() - 45 * 86400
-    kept = [r for r in rows if (r.get("ts") or 0) >= cutoff]
+    kept = sorted((r for r in rows if (r.get("ts") or 0) >= cutoff), key=lambda r: r.get("ts") or 0)
+    encoded = [json.dumps(r, ensure_ascii=False) + "\n" for r in kept]
+    total = sum(len(line.encode("utf-8")) for line in encoded)
+    removed_for_size = 0
+    while encoded and total > SNAPSHOT_MAX_BYTES:
+        total -= len(encoded.pop(0).encode("utf-8"))
+        removed_for_size += 1
+    kept = kept[removed_for_size:]
     if len(kept) != len(rows):
         try:
             tmp = SNAPSHOT_FILE.with_suffix(".jsonl.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                for r in kept:
-                    f.write(json.dumps(r) + "\n")
+                f.writelines(encoded)
             os.replace(tmp, SNAPSHOT_FILE)
         except Exception as e:
             sys.stderr.write(f"[snap] nettoyage impossible: {e}\n")
@@ -659,7 +751,7 @@ def poll_once(season_cache):
             with SNAP_LOCK:
                 if LAST_ODDS.get(eid) == combined:
                     continue
-                row = {"ts": int(now), "eventId": eid, "kickoff": kick, "odds": odds}
+                row = {"ts": int(now), "eventId": eid, "kickoff": kick, "competitionId": tid, "odds": odds}
                 if unibet:
                     row["unibet"] = unibet
                 if poly:
@@ -669,6 +761,7 @@ def poll_once(season_cache):
                 LAST_ODDS[eid] = combined
         except Exception as e:
             sys.stderr.write(f"[snap] match {eid}: {e}\n")
+    prune_snapshots(read_snapshots())
 
 
 def snapshot_loop():
@@ -746,12 +839,18 @@ def bets_to_csv(data):
         away = b.get("awayTeam") or (parts[1] if len(parts) > 1 else "")
         kick = _ts_to_paris(b.get("kickoff") or 0)
         date_m, _, heure_m = kick.partition(" ")
+        market = b.get("market")
+        if market == "ou":
+            line = b.get("line")
+            market_label = f"Over/Under {str(line).replace('.', ',')}" if line is not None else "Over/Under"
+        else:
+            market_label = market_labels.get(market, market or "")
         w.writerow([
             _iso_to_paris(b.get("createdAt") or ""),
             date_m, heure_m,
             b.get("competition") or "",
             home, away, match,
-            market_labels.get(b.get("market"), b.get("market") or ""),
+            market_label,
             b.get("label") or "",
             b.get("selection") or "",
             _fr(b.get("odd")), _fr(b.get("stake")),
@@ -777,6 +876,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_bets_get()
         elif path == "/api/predictions":
             self.handle_predictions_get()
+        elif path == "/api/backtest":
+            self.handle_backtest_get()
         elif path == "/api/closing":
             self.handle_closing()
         elif path == "/api/moves":
@@ -838,6 +939,20 @@ class Handler(SimpleHTTPRequestHandler):
             self._send(200, "application/json", json.dumps({"ok": True, "count": len(clean["bets"])}).encode("utf-8"))
         except Exception as e:
             self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
+
+    def handle_backtest_get(self):
+        try:
+            try:
+                data = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+            predictions = data.get("predictions") if isinstance(data, dict) else []
+            if not isinstance(predictions, list):
+                predictions = []
+            report = backtest.build_backtest_report(predictions, COMPETITIONS_CONFIG, read_snapshots())
+            self._send(200, "application/json", json.dumps(report, ensure_ascii=False).encode("utf-8"))
+        except Exception as e:
+            self._send(500, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
 
     # ---- Prédictions automatiques (predictions.json) : une entrée par fiche
     # consultée, avec les probras de chaque configuration du modèle (§13.4,
@@ -948,7 +1063,7 @@ class Handler(SimpleHTTPRequestHandler):
             "last": _odds_quota.get("last"),
             "hasKey": bool(cfg.get("apiKey")),
             "bookmakers": cfg.get("bookmakers") or [],
-            "cacheTtlSec": cfg.get("cacheTtlSec") or 600,
+            "cacheTtlSec": _refresh_seconds(cfg.get("cacheTtlSec")),
         }
         self._send(200, "application/json", json.dumps(body).encode("utf-8"))
 
@@ -974,10 +1089,17 @@ class Handler(SimpleHTTPRequestHandler):
                 preds_count = len(p["predictions"])
         except Exception:
             pass
+        bet_info = finfo(BETS_FILE, bets_count)
+        prediction_info = finfo(PREDICTIONS_FILE, preds_count)
+        snapshot_info = finfo(SNAPSHOT_FILE, len(read_snapshots()))
+        total_bytes = bet_info["bytes"] + prediction_info["bytes"] + snapshot_info["bytes"]
         payload = {
-            "bets": finfo(BETS_FILE, bets_count),
-            "predictions": finfo(PREDICTIONS_FILE, preds_count),
-            "snapshots": finfo(SNAPSHOT_FILE, len(read_snapshots())),
+            "bets": bet_info,
+            "predictions": prediction_info,
+            "snapshots": snapshot_info,
+            "totalBytes": total_bytes,
+            "budgetBytes": DATA_BUDGET_BYTES,
+            "withinBudget": total_bytes <= DATA_BUDGET_BYTES,
         }
         self._send(200, "application/json", json.dumps(payload).encode("utf-8"))
 
@@ -990,8 +1112,8 @@ class Handler(SimpleHTTPRequestHandler):
             "keyPreview": (key[:4] + "…" + key[-4:]) if len(key) > 8 else ("***" if key else ""),
             "bookmakers": cfg.get("bookmakers") or [],
             "markets": cfg.get("markets") or "h2h,totals",
-            "cacheTtlSec": cfg.get("cacheTtlSec") or 600,
-            "pollIntervalSec": cfg.get("pollIntervalSec") or 600,
+            "cacheTtlSec": _refresh_seconds(cfg.get("cacheTtlSec")),
+            "pollIntervalSec": _refresh_seconds(cfg.get("pollIntervalSec")),
         }
         self._send(200, "application/json", json.dumps(body).encode("utf-8"))
 
@@ -1009,11 +1131,12 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     cfg.pop("apiKey", None)
             if "cacheTtlSec" in data:
-                cfg["cacheTtlSec"] = max(60, int(data["cacheTtlSec"]))
+                cfg["cacheTtlSec"] = max(POLL_INTERVAL, int(data["cacheTtlSec"]))
             if "pollIntervalSec" in data:
-                cfg["pollIntervalSec"] = max(60, int(data["pollIntervalSec"]))
+                cfg["pollIntervalSec"] = max(POLL_INTERVAL, int(data["pollIntervalSec"]))
             # réinitialise le cache mémoire pour prendre en compte la nouvelle clé
             _odds_mem_cache.clear()
+            _clear_upstream_backoff(ODDS_API_BASE)
             _odds_cfg = cfg
             tmp = ODDS_CFG_FILE.with_name(ODDS_CFG_FILE.name + ".tmp")
             tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -1047,6 +1170,8 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             status, ctype, body = fetch_upstream(self.path)
             self._send(status, ctype, body)
+        except UpstreamBackoffError:
+            self._send(429, "application/json", b'{"error":"upstream backoff"}')
         except Exception as e:
             sys.stderr.write(f"[proxy] échec pour {self.path} : {e}\n")
             self._send(502, "application/json", b'{"error":"source indisponible"}')

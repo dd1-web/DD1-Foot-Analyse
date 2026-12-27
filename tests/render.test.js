@@ -1,0 +1,77 @@
+const assert = require("assert");
+
+require("../app.js");
+
+const pf = globalThis.__PF;
+const analysis = {
+  rows: [], n: 5, xgCoverage: 5,
+  avgXgf: 1.4, avgXga: 1.1, wAvgXgf: 1.5, wAvgXga: 1.2,
+  seasonWAvgXgf: 1.3, seasonWAvgXga: 1.0,
+  homeVenueN: 3, homeVenueWAvgXgf: 1.6, homeVenueWAvgXga: 1.1,
+  awayVenueN: 3, awayVenueWAvgXgf: 1.2, awayVenueWAvgXga: 1.3,
+};
+const ev = {
+  id: 42,
+  startTimestamp: (Date.now() + 86400000) / 1000,
+  status: { type: "notstarted" },
+  homeTeam: { id: 1, name: "Home", shortName: "H" },
+  awayTeam: { id: 2, name: "Away", shortName: "A" },
+};
+const odds = pf.parseOdds({
+  markets: [
+    { marketGroup: "1X2", marketPeriod: "Full-time", choices: [
+      { name: "1", decimalValue: "2.0" }, { name: "X", decimalValue: "3.0" }, { name: "2", decimalValue: "4.0" },
+    ] },
+    ...["1.5", "2.5", "3.5"].map(line => ({
+      marketGroup: "Match goals", marketPeriod: "Full-time", choiceGroup: line,
+      choices: [{ name: "Over", decimalValue: "1.8" }, { name: "Under", decimalValue: "2.1" }],
+    })),
+  ],
+});
+odds.collectedAt = new Date().toISOString();
+odds.source = "SofaScore";
+
+try {
+  pf.state.detailData = {
+    ev,
+    homeAnalysis: analysis,
+    awayAnalysis: analysis,
+    homeAnalysis5: analysis,
+    awayAnalysis5: analysis,
+    homeAnalysis10: null,
+    awayAnalysis10: null,
+    homeAnalysis20: null,
+    awayAnalysis20: null,
+  };
+  pf.state.oddsByEvent.set(ev.id, odds);
+  const modelHtml = pf.modelSectionHTML(ev, analysis, analysis);
+  const oddsHtml = pf.oddsSectionHTML(ev, analysis, analysis);
+  assert(modelHtml.includes("Plus de 1,5 buts"));
+  assert(modelHtml.includes("Plus de 3,5 buts"));
+  assert(modelHtml.includes("data-line=\"1.5\""));
+  assert(oddsHtml.includes("Over/Under buts"));
+  assert(oddsHtml.includes("data-line=\"3.5\""));
+  const backtestHtml = pf.backtestHTML({
+    status: "ok",
+    train: { count: 4 },
+    test: {
+      count: 2,
+      selectedConfig: "full",
+      model: { n: 10, brier: 0.2, logLoss: 0.5 },
+      market: { n: 8, brier: 0.3, logLoss: 0.6 },
+    },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
+  });
+  assert(backtestHtml.includes("Premier League"));
+  assert(backtestHtml.includes("full"));
+  assert(backtestHtml.includes("Unibet 2"));
+  assert(backtestHtml.includes("Relevés"));
+  assert(backtestHtml.includes("licences"));
+  const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
+  assert(insufficientHtml.includes("Pas assez de données"));
+  assert(insufficientHtml.includes("Premier League"));
+  console.log("multi-line render tests: OK");
+} catch (err) {
+  console.error(err);
+  process.exitCode = 1;
+}

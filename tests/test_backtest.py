@@ -1,0 +1,97 @@
+import unittest
+from datetime import datetime, timezone
+
+import backtest
+
+
+class BacktestTests(unittest.TestCase):
+    def prediction(self, day, good_config="full", invalid=False):
+        kickoff = datetime(2026, 1, day, tzinfo=timezone.utc).timestamp()
+        consulted = kickoff + 3600 if invalid else kickoff - 3600
+        good = {
+            "home": 0.8, "draw": 0.1, "away": 0.1, "over25": 0.8, "btts": 0.8,
+            "ou": {
+                "1.5": {"over": 0.9, "under": 0.1},
+                "2.5": {"over": 0.8, "under": 0.2},
+                "3.5": {"over": 0.6, "under": 0.4},
+            },
+        }
+        bad = {
+            "home": 0.1, "draw": 0.1, "away": 0.8, "over25": 0.2, "btts": 0.2,
+            "ou": {
+                "1.5": {"over": 0.1, "under": 0.9},
+                "2.5": {"over": 0.2, "under": 0.8},
+                "3.5": {"over": 0.4, "under": 0.6},
+            },
+        }
+        probs = {
+            config: dict(good if config == good_config else bad)
+            for config in backtest.CONFIGS
+        }
+        observed = datetime.fromtimestamp(consulted, tz=timezone.utc).isoformat()
+        return {
+            "eventId": day,
+            "kickoff": kickoff,
+            "consultedAt": datetime.fromtimestamp(consulted, tz=timezone.utc).isoformat(),
+            "finalScore": "2–1",
+            "settled": True,
+            "probs": probs,
+            "competition": "Premier League",
+            "competitionId": 17,
+            "dataQuality": {"homeXgCoverage": 1, "awayXgCoverage": 1},
+            "odds": {
+                "observedAt": observed,
+                "home": 2.0, "draw": 3.0, "away": 4.0,
+                "ou25": {"Over": 1.8, "Under": 2.0},
+                "ouLines": {
+                    "1.5": {"Over": 1.2, "Under": 3.0},
+                    "2.5": {"Over": 1.8, "Under": 2.0},
+                    "3.5": {"Over": 3.0, "Under": 1.2},
+                },
+                "btts": {"Yes": 1.7, "No": 2.1},
+            },
+        }
+
+    def test_chronological_selection_does_not_use_test_outcomes(self):
+        predictions = [self.prediction(day, "full" if day <= 4 else "poisson") for day in range(1, 7)]
+        predictions.append(self.prediction(7, invalid=True))
+        report = backtest.build_backtest_report(predictions, [{"tid": 17, "name": "Premier League"}])
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["test"]["selectedConfig"], "full")
+        self.assertEqual(report["train"]["count"], 4)
+        self.assertEqual(report["test"]["count"], 2)
+        self.assertLess(report["train"]["end"], report["test"]["start"])
+        self.assertEqual(report["invalidPredictions"], 1)
+        self.assertEqual(report["coverage"]["competitions"][0]["licenceStatus"], "à_valider_manuellement")
+
+    def test_insufficient_data_is_explicit(self):
+        report = backtest.build_backtest_report([])
+        self.assertEqual(report["status"], "insufficient_data")
+        self.assertIn("reason", report)
+
+    def test_market_odds_after_kickoff_are_excluded(self):
+        prediction = self.prediction(1)
+        kickoff = prediction["kickoff"]
+        prediction["odds"]["observedAt"] = datetime.fromtimestamp(kickoff + 1, tz=timezone.utc).isoformat()
+        self.assertIsNone(backtest.market_probability(prediction["odds"], "home", kickoff))
+
+    def test_coverage_links_snapshots_to_competitions(self):
+        predictions = [self.prediction(1), self.prediction(2)]
+        snapshots = [
+            {"eventId": 1, "competitionId": 17, "ts": 100, "odds": {"home": 2}, "unibet": {"home": 2}, "poly": {"home": 2}},
+            {"eventId": 2, "ts": 200, "odds": {"home": 2}},
+            {"eventId": 999, "ts": 300, "odds": {"home": 2}},
+        ]
+        report = backtest.coverage_report(predictions, [{"tid": 17, "name": "Premier League"}], snapshots)
+        row = report["competitions"][0]
+        self.assertEqual(row["predictions"], 2)
+        self.assertEqual(row["snapshots"], 2)
+        self.assertEqual(row["sofaSnapshots"], 2)
+        self.assertEqual(row["unibetSnapshots"], 1)
+        self.assertEqual(row["polymarketSnapshots"], 1)
+        self.assertEqual(report["unmappedSnapshots"], 1)
+        self.assertEqual(row["coverageStatus"], "données_locales")
+
+
+if __name__ == "__main__":
+    unittest.main()

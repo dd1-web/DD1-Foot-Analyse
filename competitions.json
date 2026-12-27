@@ -1,0 +1,122 @@
+[
+  {
+    "tid": 17,
+    "name": "Premier League",
+    "short": "PL",
+    "country": "Angleterre",
+    "color": "#c026d3",
+    "enabled": true,
+    "oddsSport": "soccer_epl",
+    "kambiPath": "football/england/premier_league"
+  },
+  {
+    "tid": 8,
+    "name": "LaLiga",
+    "short": "LL",
+    "country": "Espagne",
+    "color": "#f97316",
+    "enabled": true,
+    "oddsSport": "soccer_spain_la_liga",
+    "kambiPath": "football/spain/la_liga"
+  },
+  {
+    "tid": 35,
+    "name": "Bundesliga",
+    "short": "BL",
+    "country": "Allemagne",
+    "color": "#ef4444",
+    "enabled": true,
+    "oddsSport": "soccer_germany_bundesliga",
+    "kambiPath": "football/germany/bundesliga"
+  },
+  {
+    "tid": 23,
+    "name": "Serie A",
+    "short": "SA",
+    "country": "Italie",
+    "color": "#3b82f6",
+    "enabled": true,
+    "oddsSport": "soccer_italy_serie_a",
+    "kambiPath": "football/italy/serie_a"
+  },
+  {
+    "tid": 34,
+    "name": "Ligue 1",
+    "short": "L1",
+    "country": "France",
+    "color": "#a78bfa",
+    "enabled": true,
+    "oddsSport": "soccer_france_ligue_one",
+    "kambiPath": "football/france/ligue_1"
+  },
+  {
+    "tid": 37,
+    "name": "Eredivisie",
+    "short": "ERE",
+    "country": "Pays-Bas",
+    "color": "#facc15",
+    "enabled": true,
+    "oddsSport": "soccer_netherlands_eredivisie",
+    "kambiPath": "football/netherlands/eredivisie"
+  },
+  {
+    "tid": 18,
+    "name": "Championship",
+    "short": "CH",
+    "country": "Angleterre",
+    "color": "#a3e635",
+    "enabled": true,
+    "oddsSport": "soccer_efl_champ",
+    "kambiPath": "football/england/the_championship"
+  },
+  {
+    "tid": 238,
+    "name": "Liga Portugal",
+    "short": "POR",
+    "country": "Portugal",
+    "color": "#10b981",
+    "enabled": true,
+    "oddsSport": "soccer_portugal_primeira_liga",
+    "kambiPath": "football/portugal/primeira_liga"
+  },
+  {
+    "tid": 52,
+    "name": "Süper Lig",
+    "short": "TUR",
+    "country": "Turquie",
+    "color": "#f43f5e",
+    "enabled": true,
+    "oddsSport": "soccer_turkey_super_league",
+    "kambiPath": "football/turkey/super_lig"
+  },
+  {
+    "tid": 7,
+    "name": "Ligue des Champions",
+    "short": "UCL",
+    "country": "Europe",
+    "color": "#6366f1",
+    "enabled": true,
+    "oddsSport": "soccer_uefa_champs_league",
+    "kambiPath": "football/champions_league"
+  },
+  {
+    "tid": 679,
+    "name": "Ligue Europa",
+    "short": "UEL",
+    "country": "Europe",
+    "color": "#fb923c",
+    "enabled": true,
+    "oddsSport": "soccer_uefa_europa_league",
+    "kambiPath": "football/europa_league"
+  },
+  {
+    "tid": 17015,
+    "name": "Ligue Conférence",
+    "short": "UECL",
+    "country": "Europe",
+    "color": "#34d399",
+    "enabled": true,
+    "oddsSport": "soccer_uefa_europa_conference_league",
+    "kambiPath": "football/conference_league"
+  }
+]

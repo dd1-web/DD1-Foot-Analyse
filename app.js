@@ -27,17 +27,36 @@ const COMPETITIONS = [
   { tid: 17015, name: "Ligue Conférence",          short: "UECL", country: "Europe",     color: "#34d399" },
 ];
 
+async function loadCompetitionsConfig() {
+  try {
+    const r = await fetch("competitions.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    const list = Array.isArray(data) ? data : data && data.competitions;
+    if (!Array.isArray(list)) return;
+    const valid = list.filter(c => c && Number.isFinite(Number(c.tid)) && Number(c.tid) > 0 && c.name);
+    if (!valid.length) return;
+    const clean = valid.filter(c => c.enabled !== false).map(c => ({ ...c, tid: Number(c.tid) }));
+    COMPETITIONS.splice(0, COMPETITIONS.length, ...clean);
+    state.compMeta.clear();
+    COMPETITIONS.forEach(c => state.compMeta.set(c.tid, c));
+  } catch (_) {}
+}
+
 const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, les 2 autres par slide horizontal
 const CACHE_PREFIX = "pf_v1_";
+const CACHE_MAX_BYTES = 15 * 1024 * 1024;
+const MIRROR_MAX_BYTES = 5 * 1024 * 1024;
+const REFRESH_INTERVAL = 10 * 60e3;
 const TTL = {
   seasons: 24 * 3600e3,              // statique (saison en cours) — long justifié
-  fixtures: 10 * 60e3,               // données dynamiques → 10 min (uniformisé)
-  teamLast: 10 * 60e3,               // reduced (was 30min) — uniformisé 10 min
+  fixtures: REFRESH_INTERVAL,
+  teamLast: REFRESH_INTERVAL,
   stats: 30 * 24 * 3600e3,           // match terminé = statique — long justifié
-  lineups: 10 * 60e3,                // données dynamiques → 10 min (uniformisé)
-  odds: 10 * 60e3,                   // reduced (was 2min) — uniformisé 10 min
+  lineups: REFRESH_INTERVAL,
+  odds: REFRESH_INTERVAL,
   standings: 6 * 3600e3,             // classement change lentement — long justifié
-  event: 10 * 60e3,                  // reduced (was 30min) — uniformisé 10 min
+  event: REFRESH_INTERVAL,
 };
 
 /* ================= État ================= */
@@ -48,11 +67,12 @@ const state = {
   oddsByEvent: new Map(),      // id -> cotes parsées SofaScore (mémoire)
   booksByEvent: new Map(),     // id -> multi-books The Odds API
   formByTeam: new Map(),       // teamId -> "VVNDV" (5 derniers, mémoire)
-  xgByTeam: new Map(),         // teamId -> analyse complète (mémoire)
-  xgAllByTeam: new Map(),      // teamId -> rows complètes (~30 matchs) pour la référence saison (§5 CdC)
+  xgByTeam: new Map(),         // teamId_window_target -> analyse complète (mémoire)
+  xgAllByTeam: new Map(),      // teamId_target -> rows antérieures à la date de référence
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
+  backtestReport: null,
   dayOffset: 0,
   leagueFilter: "all",
   search: "",
@@ -87,6 +107,23 @@ function compMetaOf(ev) {
 
 function safeLSGet(k) { try { return typeof localStorage !== "undefined" ? localStorage.getItem(k) : null; } catch (_) { return null; } }
 function safeLSSet(k, v) { try { if (typeof localStorage !== "undefined") localStorage.setItem(k, v); } catch (_) {} }
+function safeLSSetMirror(k, raw) {
+  try {
+    if (raw.length * 2 > MIRROR_MAX_BYTES) {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(k);
+      return;
+    }
+    safeLSSet(k, raw);
+  } catch (_) {}
+}
+function safeLSGetMirror(k) {
+  const raw = safeLSGet(k);
+  if (raw && raw.length * 2 > MIRROR_MAX_BYTES) {
+    try { localStorage.removeItem(k); } catch (_) {}
+    return null;
+  }
+  return raw;
+}
 
 /* ================= Utilitaires ================= */
 const $ = sel => document.querySelector(sel);
@@ -95,6 +132,21 @@ const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null
 const fmt2 = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—" : n.toFixed(2).replace(".", ",");
 const fmt1 = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—" : n.toFixed(1).replace(".", ",");
 const pct = n => (n === null || n === undefined || !Number.isFinite(n)) ? "—" : Math.round(n * 100) + " %";
+
+function isPreMatchEvent(ev, now = Date.now()) {
+  const kickoff = Number(ev && ev.startTimestamp);
+  const status = ev && ev.status && ev.status.type;
+  return Number.isFinite(kickoff) && kickoff > 0 && kickoff * 1000 > now && status !== "finished" && status !== "inprogress";
+}
+
+function finishedEventsBefore(events, kickoff = null) {
+  const limit = Number(kickoff);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  return (Array.isArray(events) ? events : []).filter(ev => {
+    const ts = Number(ev && ev.startTimestamp);
+    return ev && ev.status && ev.status.type === "finished" && Number.isFinite(ts) && (!hasLimit || ts < limit);
+  });
+}
 
 function initials(name) {
   return (name || "?").split(/[\s.-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
@@ -118,6 +170,10 @@ const startOfDay = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return 
 const dayKey = ts => { const d = new Date(ts * 1000); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
 const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 const fmtDate = ts => new Date(ts * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+function fmtDateTime(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "date inconnue" : d.toLocaleString("fr-FR");
+}
 function countdown(ts) {
   const diff = ts * 1000 - Date.now();
   if (diff <= 0) return null;
@@ -133,12 +189,47 @@ function cacheGet(key, ttlMs) {
     const raw = localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return null;
     const { t, v } = JSON.parse(raw);
-    if (ttlMs > 0 && Date.now() - t > ttlMs) { localStorage.removeItem(CACHE_PREFIX + key); return null; }
+    if (ttlMs > 0 && Date.now() - t > ttlMs) return null;
     return v;
   } catch (_) { return null; }
 }
+function enforceCacheBudget() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const entries = [];
+    let total = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(CACHE_PREFIX)) continue;
+      const raw = localStorage.getItem(key) || "";
+      const size = (key.length + raw.length) * 2;
+      let t = 0;
+      try { t = JSON.parse(raw).t || 0; } catch (_) {}
+      entries.push({ key, t, size });
+      total += size;
+    }
+    entries.sort((a, b) => a.t - b.t);
+    for (const entry of entries) {
+      if (total <= CACHE_MAX_BYTES) break;
+      localStorage.removeItem(entry.key);
+      total -= entry.size;
+    }
+  } catch (_) {}
+}
 function cacheSet(key, v) {
-  try { localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), v })); } catch (_) { /* quota plein : on ignore */ }
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), v }));
+    enforceCacheBudget();
+  } catch (_) { /* quota plein : on ignore */ }
+}
+function cacheTimestamp(key) {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return null;
+    const { t } = JSON.parse(raw);
+    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  } catch (_) { return null; }
 }
 
 /* ---------- Concurrence limitée + déduplication ---------- */
@@ -151,7 +242,7 @@ const backoffCount = new Map();   // key -> nombre d'échecs consécutifs
 let running = 0; const queue = [];
 function schedule(fn) {
   return new Promise((resolve, reject) => {
-    const task = () => { running++; fn().then(resolve, reject).finally(() => { running--; pump(); }); };
+    const task = () => { running++; fn().then(resolve, reject).finally(() => { running--; pump(); }).catch(() => {}); };
     queue.push(task); pump();
   });
   function pump() { while (running < 6 && queue.length) queue.shift()(); }
@@ -159,15 +250,15 @@ function schedule(fn) {
 
 async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {}) {
   const key = cacheKey || url;
-  if (!bypass) {
-    const boUntil = backoffUntil.get(key) || 0;
-    if (boUntil > Date.now()) {
+  const boUntil = backoffUntil.get(key) || 0;
+  if (boUntil > Date.now()) {
+    if (!bypass) {
       const hit = cacheGet(key, 0); // sert le cache même expiré pendant le backoff
       if (hit !== null) return hit;
-      const err = new Error("HTTP 403 (backoff actif)");
-      err.code = "backoff";
-      throw err;
     }
+    const err = new Error("HTTP 403 (backoff actif)");
+    err.code = "backoff";
+    throw err;
   }
   if (!bypass && ttl > 0) {
     const hit = cacheGet(key, ttl);
@@ -182,14 +273,14 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
       if (res.status === 403 || res.status === 429) {
         const n = backoffCount.get(key) || 0;
         backoffCount.set(key, n + 1);
-        const delay = Math.min(10 * 60e3 * Math.pow(2, n), 60 * 60e3); // 10min → 20 → 40 → max 1h
+        const delay = Math.min(REFRESH_INTERVAL * Math.pow(2, n), 60 * 60e3); // 10min → 20 → 40 → max 1h
         backoffUntil.set(key, Date.now() + delay);
         throw new Error("HTTP " + res.status);
       }
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
-      if (ttl > 0 && !bypass) cacheSet(key, data);
+      if (ttl > 0) cacheSet(key, data);
       return data;
     } catch (err) {
       /* Mode hors-ligne / dégradé : en cas d'échec réseau ou HTTP et si un cache
@@ -208,7 +299,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
   const p = schedule(doFetch);
   if (!bypass) {
     inflight.set(key, p);
-    p.finally(() => { if (inflight.get(key) === p) inflight.delete(key); });
+    p.finally(() => { if (inflight.get(key) === p) inflight.delete(key); }).catch(() => {});
   }
   return p;
 }
@@ -226,11 +317,37 @@ function fracToDecimal(s) {
 }
 function choiceOdds(c) { return fracToDecimal(c && (c.fractionalValue ?? c.decimalValue ?? c.value)); }
 
-/* Parse les marchés utiles : 1X2 (FT), Double chance, BTTS, Over/Under 2.5 */
+function ouLinesOf(o) {
+  if (!o) return {};
+  if (o.ouLines && typeof o.ouLines === "object" && Object.keys(o.ouLines).length) return o.ouLines;
+  return o.ou25 ? { "2.5": o.ou25 } : {};
+}
+function isOuMarket(market) { return market === "ou" || market === "over25"; }
+function modelOuProbability(model, line, selection) {
+  if (!model || line === null || line === undefined || !Number.isFinite(Number(line)) || selection === null || selection === undefined) return null;
+  const key = Number(line).toFixed(1);
+  const over = model.over && Object.prototype.hasOwnProperty.call(model.over, key)
+    ? model.over[key]
+    : key === "2.5" ? model.over25 : null;
+  if (typeof over !== "number") return null;
+  return selection === "over" ? over : selection === "under" ? 1 - over : null;
+}
+function ouBetWon(bet, hs, as_) {
+  const rawLine = bet.market === "over25" ? 2.5 : bet.line;
+  if (rawLine === null || rawLine === undefined || rawLine === "") return null;
+  const line = Number(rawLine);
+  if (!Number.isFinite(line)) return null;
+  const over = hs + as_ > line;
+  if (bet.selection === "over") return over;
+  if (bet.selection === "under") return !over;
+  return null;
+}
+
+/* Parse les marchés utiles : 1X2 (FT), Double chance, BTTS, Over/Under */
 function parseOdds(data) {
   const markets = (data && data.markets) || [];
   const pick = pred => markets.find(pred) || null;
-  const out = { home: null, draw: null, away: null, dc: null, btts: null, ou25: null, change: {} };
+  const out = { home: null, draw: null, away: null, dc: null, btts: null, ou25: null, ouLines: {}, change: {} };
 
   const m1x2 = pick(m => m.marketGroup === "1X2" && m.marketPeriod === "Full-time");
   if (m1x2) {
@@ -255,15 +372,19 @@ function parseOdds(data) {
       out.change[`btts_${c.name}`] = c.change || 0;
     }
   }
-  const mou = pick(m => m.marketGroup === "Match goals" && m.marketPeriod === "Full-time" && String(m.choiceGroup) === "2.5");
-  if (mou) {
-    out.ou25 = {};
+  for (const mou of markets.filter(m => m.marketGroup === "Match goals" && m.marketPeriod === "Full-time")) {
+    const line = String(mou.choiceGroup).replace(",", ".");
+    if (!Number.isFinite(Number(line))) continue;
+    const entry = {};
     for (const c of mou.choices || []) {
-      out.ou25[c.name] = choiceOdds(c);
-      out.change[`ou_${c.name}`] = c.change || 0;
+      entry[c.name] = choiceOdds(c);
+      out.change[`ou_${line}_${c.name}`] = c.change || 0;
+      if (line === "2.5") out.change[`ou_${c.name}`] = c.change || 0;
     }
+    if (Object.keys(entry).length) out.ouLines[line] = entry;
   }
-  return (out.home || out.draw || out.away) ? out : null;
+  if (out.ouLines["2.5"]) out.ou25 = out.ouLines["2.5"];
+  return (out.home || out.draw || out.away || out.btts || Object.keys(out.ouLines).length) ? out : null;
 }
 
 /* Probabilités implicites normalisées (on retire la marge du bookmaker) */
@@ -297,15 +418,19 @@ function poissonModel(lambdaHome, lambdaAway, rho = 0) {
     else if (i === 1 && j === 1) t = 1 - rho;
     return Math.max(0, t);
   };
-  let pHome = 0, pDraw = 0, pAway = 0, pOver25 = 0, pBtts = 0, totalExp = 0;
+  const over = {};
+  for (let line = 0.5; line <= 10.5; line += 1) over[line.toFixed(1)] = 0;
+  const overKeys = Object.keys(over);
+  let pHome = 0, pDraw = 0, pAway = 0, pBtts = 0, totalExp = 0;
   for (let i = 0; i <= MAX; i++) for (let j = 0; j <= MAX; j++) {
     const p = ph[i] * pa[j] * tau(i, j); totalExp += p;
     if (i > j) pHome += p; else if (i === j) pDraw += p; else pAway += p;
-    if (i + j > 2.5) pOver25 += p;
+    for (const key of overKeys) if (i + j > Number(key)) over[key] += p;
     if (i > 0 && j > 0) pBtts += p;
   }
   const norm = totalExp || 1;
-  return { home: pHome / norm, draw: pDraw / norm, away: pAway / norm, over25: pOver25 / norm, btts: pBtts / norm };
+  for (const key of overKeys) over[key] /= norm;
+  return { home: pHome / norm, draw: pDraw / norm, away: pAway / norm, over25: over["2.5"], over, btts: pBtts / norm };
 }
 
 /* Paramètre Dixon-Coles courant depuis les réglages (défaut 0 = Poisson pur).
@@ -329,22 +454,36 @@ function modelCandidates(ev, model, o) {
   const hs = ev.homeTeam.shortName || ev.homeTeam.name;
   const as = ev.awayTeam.shortName || ev.awayTeam.name;
   const fair = impliedProbs([o.home, o.draw, o.away]);
-  const fairOu = o.ou25 ? impliedProbs([o.ou25.Over, o.ou25.Under]) : [null, null];
   const fairB = o.btts ? impliedProbs([o.btts.Yes, o.btts.No]) : [null, null];
   const mk = (key, label, short, p, dec, f) => ({
     key, label, short, p, dec: dec || null,
     fair: (f === null || f === undefined) ? null : f,
-    edge: (dec && f !== null && f !== undefined) ? p - f : null,
+    edge: (p !== null && p !== undefined && dec && f !== null && f !== undefined) ? p - f : null,
     /* Espérance de rendement (§8.3 CdC) : EV = (p × c) − 1 */
     ev: (dec && p !== null && p !== undefined) ? (p * dec - 1) : null,
   });
-  return [
+  const candidates = [
     mk("1", `Victoire ${hs} (1)`, "1", model.home, o.home, fair[0]),
     mk("N", "Match nul (N)", "N", model.draw, o.draw, fair[1]),
     mk("2", `Victoire ${as} (2)`, "2", model.away, o.away, fair[2]),
-    mk("over25", "Plus de 2,5 buts", "+2,5", model.over25, o.ou25 && o.ou25.Over, fairOu[0]),
     mk("btts", "Les 2 équipes marquent (oui)", "BTTS", model.btts, o.btts && o.btts.Yes, fairB[0]),
-  ].filter(c => c.dec && c.edge !== null);
+  ];
+  for (const [line, odds] of Object.entries(ouLinesOf(o))) {
+    const fairOu = impliedProbs([odds.Over, odds.Under]);
+    const label = line.replace(".", ",");
+    for (const side of ["over", "under"]) {
+      const isOver = side === "over";
+      candidates.push(mk(
+        `ou_${line}_${side}`,
+        `${isOver ? "Plus" : "Moins"} de ${label} buts`,
+        `${isOver ? "+" : "-"}${label}`,
+        modelOuProbability(model, line, side),
+        isOver ? odds.Over : odds.Under,
+        fairOu[isOver ? 0 : 1],
+      ));
+    }
+  }
+  return candidates.filter(c => c.dec && c.edge !== null);
 }
 
 function bestCandidate(cands) {
@@ -352,8 +491,16 @@ function bestCandidate(cands) {
   return cands.reduce((a, b) => (b.edge > a.edge ? b : a), cands[0]);
 }
 
-function verdictBanner(cands) {
-  const sub = "Estimation issue uniquement des xG des 5 derniers matchs : ce n'est pas une garantie. Les cotes évoluent — revérifiez-les chez votre bookmaker avant de parier.";
+function hasSufficientData(quality) {
+  if (!quality) return true;
+  return (quality.coverage || 0) >= 0.5 && Math.min(quality.nHome || 0, quality.nAway || 0) >= 5;
+}
+
+function verdictBanner(cands, quality = null) {
+  const sub = "Estimation probabiliste à partir des xG SofaScore et d'hypothèses de pondération (fenêtre 5/10/20 selon disponibilité), à valider par backtesting. Ce n'est pas une garantie : revérifiez les cotes avant de parier.";
+  if (quality && !hasSufficientData(quality)) {
+    return `<div class="verdict neutral"><b class="v-title">Données insuffisantes</b><br>Aucune value n’est affichée : la couverture xG ou la taille des échantillons est trop faible pour une estimation fiable.</div>`;
+  }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const kFrac = (betsData.settings && betsData.settings.kellyFrac) || 0.125;
   const kLabel = ({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8";
@@ -384,7 +531,7 @@ function verdictBanner(cands) {
       contre ${pct(best.fair)} dans le prix du marché — écart de <b>+${(best.edge * 100).toFixed(1).replace(".", ",")} points</b>.
       ${evPct !== null ? `<br>Espérance de rendement (EV) : <b class="${evPct >= 0 ? "pnl-pos" : "pnl-neg"}">${evPct >= 0 ? "+" : ""}${evPct.toFixed(1).replace(".", ",")} %</b> <span class="sub">(EV = p × cote − 1, sur la base du modèle)</span>` : ""}
       ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel}) : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
-      <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge)}>Enregistrer ce pari</button>
+      <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge, candToRecord(best).line)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
   });
   const header = values.length > 1
@@ -395,11 +542,22 @@ function verdictBanner(cands) {
 
 /* Valeur calculable sans réseau (analyses déjà en cache, ex. après une visite du détail) */
 function cachedValueFor(ev) {
-  const ha = state.xgByTeam.get(ev.homeTeam.id);
-  const aa = state.xgByTeam.get(ev.awayTeam.id);
+  if (!isPreMatchEvent(ev)) return null;
+  const targetKey = String(ev.startTimestamp);
+  const ha = state.xgByTeam.get(`${ev.homeTeam.id}_5_${targetKey}`) || state.xgByTeam.get(`${ev.homeTeam.id}_5_current`);
+  const aa = state.xgByTeam.get(`${ev.awayTeam.id}_5_${targetKey}`) || state.xgByTeam.get(`${ev.awayTeam.id}_5_current`);
   const o = state.oddsByEvent.get(ev.id);
   if (!ha || !aa || !o) return null;
-  const lam = lambdasFor(ha, aa);
+  const quality = {
+    coverage: Math.min(
+      (ha.xgCoverage || 0) / Math.max(1, ha.n || (ha.rows || []).length),
+      (aa.xgCoverage || 0) / Math.max(1, aa.n || (aa.rows || []).length),
+    ),
+    nHome: ha.n || 0,
+    nAway: aa.n || 0,
+  };
+  if (!hasSufficientData(quality)) return null;
+  const lam = lambdasFor(ha, aa, { useWeighted: true });
   if (!lam) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const cands = modelCandidates(ev, poissonModel(lam.home, lam.away, currentRho()), o)
@@ -436,17 +594,17 @@ async function loadBetsData() {
       const r = await fetch(BETS_URL, { cache: "no-store" });
       if (r.ok) {
         betsData = normalizeBetsData(await r.json());
-        safeLSSet("dd1_bets_v1", JSON.stringify(betsData));
+        safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
         return betsData;
       }
     } catch (_) { /* repli localStorage ci-dessous */ }
   }
-  const ls = safeLSGet("dd1_bets_v1");
+  const ls = safeLSGetMirror("dd1_bets_v1");
   if (ls) { try { betsData = normalizeBetsData(JSON.parse(ls)); } catch (_) {} }
   return betsData;
 }
 async function saveBetsData() {
-  safeLSSet("dd1_bets_v1", JSON.stringify(betsData));
+  safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
   if (BETS_URL) {
     try { await fetch(BETS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(betsData) }); } catch (_) {}
   }
@@ -462,8 +620,47 @@ async function saveBetsData() {
    serveur + miroir localStorage. ~1 Ko par match consulté. */
 const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
-const PRED_ISSUES = ["home", "draw", "away", "over25", "btts"];
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
+const MODEL_VERSION = "xg-poisson-1.0";
+
+function modelConfigForRecord() {
+  const rho = currentRho();
+  return {
+    window: 5,
+    weighted: true,
+    seasonWeight: 0.25,
+    homeAdv: 1.08,
+    recentDecay: 0.85,
+    opponentStrength: true,
+    venueMin: 3,
+    dixonRho: rho,
+    duelDixonRho: rho || -0.1,
+    ablations: {
+      sansSaison: { seasonWeight: 0 },
+      sansPondération: { weighted: false },
+    },
+  };
+}
+
+function dataSourcesForRecord() {
+  return { statistics: "SofaScore", standings: "SofaScore", odds: "SofaScore" };
+}
+
+function oddsSnapshotForEvent(eventId, observedAt = new Date().toISOString()) {
+  const o = state.oddsByEvent.get(eventId);
+  if (!o) return null;
+  return {
+    source: o.source || "SofaScore",
+    collectedAt: o.collectedAt || null,
+    observedAt,
+    home: o.home,
+    draw: o.draw,
+    away: o.away,
+    ou25: o.ou25 ? { Over: o.ou25.Over ?? null, Under: o.ou25.Under ?? null } : null,
+    ouLines: ouLinesOf(o),
+    btts: o.btts ? { Yes: o.btts.Yes ?? null, No: o.btts.No ?? null } : null,
+  };
+}
 
 function normalizePredictionsData(d) {
   return { predictions: (d && Array.isArray(d.predictions)) ? d.predictions.filter(p => p && typeof p === "object") : [] };
@@ -474,27 +671,63 @@ async function loadPredictions() {
       const r = await fetch(PREDICTIONS_URL, { cache: "no-store" });
       if (r.ok) {
         predictionsData = normalizePredictionsData(await r.json());
-        safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+        safeLSSetMirror("dd1_predictions_v1", JSON.stringify(predictionsData));
         return predictionsData;
       }
     } catch (_) { /* repli localStorage ci-dessous */ }
   }
-  const ls = safeLSGet("dd1_predictions_v1");
+  const ls = safeLSGetMirror("dd1_predictions_v1");
   if (ls) { try { predictionsData = normalizePredictionsData(JSON.parse(ls)); } catch (_) {} }
   return predictionsData;
 }
 async function savePredictions() {
-  safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+  safeLSSetMirror("dd1_predictions_v1", JSON.stringify(predictionsData));
   if (PREDICTIONS_URL) {
     try { await fetch(PREDICTIONS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(predictionsData) }); } catch (_) {}
   }
 }
 
-/* Probras des 5 issues (home/draw/away/over25/btts) pour chaque configuration
-   du modèle, à partir des analyses en cache du détail du match. */
+function parseOuIssue(issue) {
+  if (typeof issue !== "string" || !issue.startsWith("ou_")) return null;
+  const parts = issue.split("_");
+  return parts.length === 3 ? { line: parts[1], side: parts[2] } : null;
+}
+function predictionIssues(probs) {
+  const issues = ["home", "draw", "away"];
+  if (probs && typeof probs.over25 === "number") issues.push("over25");
+  issues.push("btts");
+  if (probs && probs.ou) {
+    for (const line of Object.keys(probs.ou)) issues.push(`ou_${line}_over`, `ou_${line}_under`);
+  }
+  return issues;
+}
+function predictionProbabilityForIssue(probs, issue) {
+  const ou = parseOuIssue(issue);
+  if (ou) return probs.ou && probs.ou[ou.line] ? probs.ou[ou.line][ou.side] ?? null : null;
+  return probs && probs[issue] !== undefined ? probs[issue] : null;
+}
+function predictionResultForIssue(results, issue, totalGoals) {
+  const ou = parseOuIssue(issue);
+  if (ou) {
+    const line = Number(ou.line);
+    if (!Number.isFinite(line)) return null;
+    const over = totalGoals > line ? 1 : 0;
+    return ou.side === "over" ? over : 1 - over;
+  }
+  return results && typeof results[issue] === "number" ? results[issue] : null;
+}
+
+/* Probras des issues du modèle pour chaque configuration, à partir des analyses en cache. */
 function predictionProbsFor(d) {
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
-  const pickAll = m => ({ home: m.home, draw: m.draw, away: m.away, over25: m.over25, btts: m.btts });
+  const pickAll = m => ({
+    home: m.home,
+    draw: m.draw,
+    away: m.away,
+    over25: m.over25,
+    btts: m.btts,
+    ou: m.over ? Object.fromEntries(Object.entries(m.over).map(([line, p]) => [line, { over: p, under: 1 - p }])) : {},
+  });
   const rhoActif = currentRho();
   const rhoDuel = rhoActif || -0.1;
   const lamFull = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
@@ -510,19 +743,32 @@ function predictionProbsFor(d) {
   };
 }
 
-/* Enregistre automatiquement la prédiction d'un match dont la fiche est
-   consultée (loadDetail), si pas déjà enregistré. Fire-and-forget. */
+/* Enregistre automatiquement une prédiction pré-match lorsqu'une fiche est
+   consultée, si pas déjà enregistrée. Fire-and-forget. */
 async function recordPredictionForEvent(d) {
   try {
     if (!d || !d.ev || !d.homeAnalysis || !d.awayAnalysis) return;
     const ev = d.ev;
+    if (!isPreMatchEvent(ev)) return;
     if (predictionsData.predictions.some(p => String(p.eventId) === String(ev.id))) return;
     const probs = predictionProbsFor(d);
     if (!probs) return;
+    const recordedAt = new Date().toISOString();
     predictionsData.predictions.push({
-      eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: new Date().toISOString(),
+      eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: recordedAt, recordedAt,
       home: ev.homeTeam.name, away: ev.awayTeam.name,
+      competition: compMetaOf(ev).name || "", competitionId: compIdOf(ev) || null,
       probs, settled: false,
+      modelVersion: MODEL_VERSION,
+      modelConfig: modelConfigForRecord(),
+      dataSources: dataSourcesForRecord(),
+      dataQuality: {
+        homeXgCoverage: d.homeAnalysis.xgCoverage || 0,
+        awayXgCoverage: d.awayAnalysis.xgCoverage || 0,
+        homeMatches: d.homeAnalysis.n || 0,
+        awayMatches: d.awayAnalysis.n || 0,
+      },
+      odds: oddsSnapshotForEvent(ev.id, recordedAt),
     });
     await savePredictions();
   } catch (_) { /* silencieux */ }
@@ -534,7 +780,7 @@ async function settlePredictions() {
   let changed = false;
   for (const p of predictionsData.predictions.filter(x => !x.settled)) {
     try {
-      const data = await fetchJSON(`${API}/event/${p.eventId}`, { ttl: 0, bypass: true });
+      const data = await fetchJSON(`${API}/event/${p.eventId}`, { ttl: 0 });
       const ev = data && data.event;
       if (!ev || !ev.status || ev.status.type !== "finished") continue;
       const hs = ev.homeScore && ev.homeScore.current, as_ = ev.awayScore && ev.awayScore.current;
@@ -549,8 +795,12 @@ async function settlePredictions() {
         const probs = p.probs && p.probs[cfg];
         if (!probs) continue;
         p.brier[cfg] = {};
-        for (const issue of PRED_ISSUES) {
-          if (typeof probs[issue] === "number") p.brier[cfg][issue] = (probs[issue] - results[issue]) ** 2;
+        for (const issue of predictionIssues(probs)) {
+          const probability = predictionProbabilityForIssue(probs, issue);
+          const result = predictionResultForIssue(results, issue, hs + as_);
+          if (typeof probability === "number" && typeof result === "number") {
+            p.brier[cfg][issue] = (probability - result) ** 2;
+          }
         }
       }
       changed = true;
@@ -569,7 +819,7 @@ function computePredictionStats() {
     for (const p of settled) {
       const b = p.brier[cfg];
       if (!b) continue;
-      for (const issue of PRED_ISSUES) {
+      for (const issue of Object.keys(b)) {
         if (typeof b[issue] === "number") { sum += b[issue]; n++; }
       }
     }
@@ -601,7 +851,11 @@ const round2 = n => Math.round(n * 100) / 100;
 function betOutcome(bet, hs, as_) {
   let won;
   if (bet.market === "1x2") won = bet.selection === "1" ? hs > as_ : bet.selection === "X" ? hs === as_ : hs < as_;
-  else if (bet.market === "over25") won = bet.selection === "over" ? (hs + as_) > 2.5 : (hs + as_) <= 2.5;
+  else if (isOuMarket(bet.market)) {
+    const ouWon = ouBetWon(bet, hs, as_);
+    if (ouWon === null) return null;
+    won = ouWon;
+  }
   else if (bet.market === "btts") won = bet.selection === "yes" ? (hs > 0 && as_ > 0) : !(hs > 0 && as_ > 0);
   else return null;
   return { status: won ? "win" : "loss", pnl: won ? round2(bet.stake * (bet.odd - 1)) : -round2(bet.stake) };
@@ -683,7 +937,7 @@ function computeBetStats(bets) {
     winrate: settled.length ? wins / settled.length : null,
     modelCount: modelSettled.length, avgProb,
     modelWinrate: modelSettled.length ? modelSettled.filter(b => b.status === "win").length / modelSettled.length : null,
-    byMarket: group(b => b.market),
+    byMarket: group(b => isOuMarket(b.market) ? `ou_${b.market === "over25" ? "2.5" : b.line}` : b.market),
     byEdge: group(b => (b.edge === null || b.edge === undefined) ? "Sans modèle" : b.edge >= 0.10 ? "Écart ≥ 10 %" : b.edge >= 0.05 ? "Écart 5–10 %" : "Écart < 5 %"),
     byProb: group(b => (b.prob === null || b.prob === undefined) ? "Sans modèle" : b.prob < 0.30 ? "Proba < 30 %" : b.prob < 0.45 ? "Proba 30–45 %" : b.prob < 0.60 ? "Proba 45–60 %" : "Proba > 60 %"),
     byOdds: group(b => !b.odd ? "—" : b.odd < 1.8 ? "Cote < 1,80" : b.odd <= 2.5 ? "Cote 1,80–2,50" : "Cote > 2,50"),
@@ -746,7 +1000,7 @@ async function settleOpenBets() {
   let changed = false;
   for (const bet of betsData.bets.filter(b => b.status === "open")) {
     try {
-      const data = await fetchJSON(`${API}/event/${bet.eventId}`, { ttl: 0, bypass: true });
+      const data = await fetchJSON(`${API}/event/${bet.eventId}`, { ttl: 0 });
       const ev = data && data.event;
       if (!ev || !ev.status || ev.status.type !== "finished") continue;
       const hs = ev.homeScore && ev.homeScore.current, as_ = ev.awayScore && ev.awayScore.current;
@@ -760,10 +1014,11 @@ async function settleOpenBets() {
           const cj = await fetchJSON(`${CLOSING_URL}?eventId=${bet.eventId}`, { ttl: 0, bypass: true });
           const co = cj && cj.closingOdds;
           if (co) {
+            const ouLine = bet.market === "over25" ? 2.5 : Number(bet.line);
             const key = bet.market === "1x2" ? (bet.selection === "1" ? "home" : bet.selection === "X" ? "draw" : "away")
-              : bet.market === "over25" ? (bet.selection === "over" ? "over" : "under")
+              : isOuMarket(bet.market) ? (ouLine === 2.5 ? (bet.selection === "over" ? "over" : "under") : null)
               : (bet.selection === "yes" ? "bttsYes" : "bttsNo");
-            if (co[key]) { bet.closingOdd = co[key]; bet.clvPct = round2((bet.odd / co[key] - 1) * 100); }
+            if (key && co[key]) { bet.closingOdd = co[key]; bet.clvPct = round2((bet.odd / co[key] - 1) * 100); }
           }
         } catch (_) {}
       }
@@ -803,27 +1058,32 @@ async function refreshMoves() {
 
 /* Correspondance candidat du modèle -> enregistrement de pari */
 function candToRecord(c) {
+  if (String(c.key).startsWith("ou_")) {
+    const [, line, sel] = c.key.split("_");
+    return { market: "ou", sel, line };
+  }
   if (c.key === "over25") return { market: "over25", sel: "over" };
   if (c.key === "btts") return { market: "btts", sel: "yes" };
   return { market: "1x2", sel: c.key === "N" ? "X" : c.key };
 }
-function recAttrs(market, sel, label, odd, prob, edge) {
+function recAttrs(market, sel, label, odd, prob, edge, line = null) {
   const n = v => (v === null || v === undefined ? "" : v);
-  return `data-record="1" data-market="${market}" data-sel="${sel}" data-label="${esc(label)}" data-odd="${n(odd)}" data-prob="${n(prob)}" data-edge="${n(edge)}"`;
+  const lineAttr = line === null || line === undefined ? "" : ` data-line="${esc(line)}"`;
+  return `data-record="1" data-market="${market}" data-sel="${sel}" data-label="${esc(label)}" data-odd="${n(odd)}" data-prob="${n(prob)}" data-edge="${n(edge)}"${lineAttr}`;
 }
 
 /* ================= Chargement des matchs (5 jours, 3 onglets visibles + slide) ================= */
-async function compSeasonId(tid) {
+async function compSeasonId(tid, bypass = false) {
   const cacheKey = `seasons_${tid}`;
-  const cached = cacheGet(cacheKey, TTL.seasons);
+  const cached = bypass ? null : cacheGet(cacheKey, TTL.seasons);
   if (cached && cached.seasons && cached.seasons[0] && cached.seasons[0].id) return cached.seasons[0].id;
-  const data = await fetchJSON(`${API}/unique-tournament/${tid}/seasons`, { ttl: TTL.seasons, cacheKey });
+  const data = await fetchJSON(`${API}/unique-tournament/${tid}/seasons`, { ttl: TTL.seasons, cacheKey, bypass });
   const seasons = (data && data.seasons) || [];
   return seasons.length ? seasons[0].id : null;
 }
 
-async function loadCompetitionFixtures(comp) {
-  const sid = await compSeasonId(comp.tid);
+async function loadCompetitionFixtures(comp, bypass = false) {
+  const sid = await compSeasonId(comp.tid, bypass);
   if (!sid) return [];
   const windowStart = startOfDay(Date.now()).getTime() / 1000;
   const windowEnd = windowStart + DAY_COUNT * 86400;
@@ -832,11 +1092,14 @@ async function loadCompetitionFixtures(comp) {
   for (const kind of ["next", "last"]) {
     for (const pg of pages[kind]) {
       try {
-        const data = await fetchJSON(`${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`, { ttl: TTL.fixtures });
+        const data = await fetchJSON(`${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`, { ttl: TTL.fixtures, bypass });
         for (const ev of data.events || []) {
           if (ev.startTimestamp >= windowStart && ev.startTimestamp < windowEnd) seen.set(ev.id, ev);
         }
-      } catch (e) { /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */ }
+      } catch (e) {
+        /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */
+        if (bypass && !String(e.message).startsWith("HTTP 404")) throw e;
+      }
     }
   }
   const list = [...seen.values()].sort((a, b) => a.startTimestamp - b.startTimestamp);
@@ -847,10 +1110,18 @@ async function loadCompetitionFixtures(comp) {
 }
 
 async function loadAllFixtures(bypass = false) {
-  if (bypass) ["seasons", "fixtures"].forEach(() => {});
   state.fixturesState = "loading";
+  if (!COMPETITIONS.length) {
+    state.fixturesState = "loaded";
+    state.compEvents.clear();
+    setStatus("Aucune compétition activée dans competitions.json.");
+    renderDayTabs();
+    renderLeagueChips();
+    renderList();
+    return;
+  }
   setStatus(`Chargement des matchs des ${DAY_COUNT} prochains jours…`);
-  const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c)));
+  const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c, bypass)));
   const failures = results.filter(r => r.status === "rejected").length;
   renderDayTabs();
   renderLeagueChips();
@@ -864,6 +1135,7 @@ async function loadAllFixtures(bypass = false) {
   if (state.fixturesState === "error") renderList();
   queueLazyLoads();
   refreshMoves().then(changed => { if (changed) renderList(); }).catch(() => {});
+  if (bypass && failures) throw new Error(`${failures} compétition(s) indisponible(s)`);
 }
 
 /* ================= Rendu de la liste ================= */
@@ -984,7 +1256,7 @@ function matchCardHTML(ev) {
   if (mv && !isFinished(ev)) {
     const minOf = obj => { const vals = ["home", "draw", "away"].map(k => obj && obj[k]).filter(v => typeof v === "number"); return vals.length ? Math.min(...vals) : null; };
     const mOpen = minOf(mv.moveOpenPct), m30 = minOf(mv.move30Pct);
-    if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 5 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
+    if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 10 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
     else if (m30 !== null && m30 <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix">▼ ${m30.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
   }
   let polyBadge = "";
@@ -1208,16 +1480,20 @@ function seasonStartYear(ts) {
   return m >= 6 ? y : y - 1;
 }
 
-async function analyzeTeamLast5(teamId, count) {
+async function analyzeTeamLast5(teamId, count, beforeTs = null) {
   const n = count ?? state.xgCount;
-  const cacheKey = teamId + "_" + n;
+  const target = Number(beforeTs);
+  const hasTarget = Number.isFinite(target) && target > 0;
+  const targetKey = hasTarget ? String(target) : "current";
+  const cacheKey = `${teamId}_${n}_${targetKey}`;
+  const allKey = `${teamId}_${targetKey}`;
   if (state.xgByTeam.has(cacheKey)) return state.xgByTeam.get(cacheKey);
   const data = await fetchJSON(`${API}/team/${teamId}/events/last/0`, { ttl: TTL.teamLast });
-  const allFinished = (data.events || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp); // l'API renvoie les ~30 derniers par ordre croissant : on inverse avant de prendre les plus récents
+  const allFinished = finishedEventsBefore(data.events, hasTarget ? target : null).sort((a, b) => b.startTimestamp - a.startTimestamp);
+  const historical = hasTarget && target * 1000 <= Date.now();
   const finished = allFinished.slice(0, n);
-  /* Rows complètes (jusqu'à ~30 matchs) mises en cache par équipe pour réutiliser
-     entre les fenêtres 5/10/20 et pour la référence saison en cours (§5 CdC). */
-  if (!state.xgAllByTeam.has(teamId)) {
+  /* Rows complètes (jusqu'à ~30 matchs) mises en cache par équipe et par date de référence. */
+  if (!state.xgAllByTeam.has(allKey)) {
     const allRows = [];
     await Promise.all(allFinished.map(async ev => {
       const isHome = ev.homeTeam.id === teamId;
@@ -1256,9 +1532,9 @@ async function analyzeTeamLast5(teamId, count) {
       });
     }));
     allRows.sort((a, b) => b.date - a.date); // plus récent d'abord
-    state.xgAllByTeam.set(teamId, allRows);
+    state.xgAllByTeam.set(allKey, allRows);
   }
-  const allRows = state.xgAllByTeam.get(teamId) || [];
+  const allRows = state.xgAllByTeam.get(allKey) || [];
   const rows = allRows.slice(0, n);
 
   /* Force adverse : position au classement de l'adversaire, convertie en facteur
@@ -1266,7 +1542,7 @@ async function analyzeTeamLast5(teamId, count) {
      Sert à contextualiser les stats récentes selon la qualité des adversaires (§5 CdC). */
   await Promise.all(allRows.map(async r => {
     r.oppStrength = null;
-    if (!r.oppId || !r.oppTid) return;
+    if (historical || !r.oppId || !r.oppTid) return;
     try {
       const posMap = await loadStandingsPositions(r.oppTid);
       if (!posMap) return;
@@ -1301,7 +1577,7 @@ async function analyzeTeamLast5(teamId, count) {
   /* Référence saison en cours (§5 CdC) : moyennes sur les matchs de la saison
      en cours parmi ceux récupérés (jusqu'à ~30). La pondération saisonnière
      est une hypothèse de départ à valider par backtesting (§5 CdC). */
-  const refSeason = seasonStartYear(Math.floor(Date.now() / 1000));
+  const refSeason = seasonStartYear(hasTarget ? target : Math.floor(Date.now() / 1000));
   const seasonRows = allRows.filter(r => seasonStartYear(r.date) === refSeason);
   const seasonAvg = key => {
     const vals = seasonRows.map(r => r[key]).filter(v => v !== null && v !== undefined);
@@ -1339,6 +1615,8 @@ async function analyzeTeamLast5(teamId, count) {
   const analysis = {
     rows,
     n: rows.length,
+    targetKickoff: hasTarget ? target : null,
+    historical,
     seasonN: seasonRows.length,
     seasonAvgXgf: seasonAvg("xgf"), seasonAvgXga: seasonAvg("xga"),
     seasonWAvgXgf: seasonWeightedAvg("xgf"), seasonWAvgXga: seasonWeightedAvg("xga"),
@@ -1390,9 +1668,9 @@ async function loadStandingsPositions(tid) {
 /* Tendance cartons de l'arbitre : jaunes/rouges donnés aux équipes À DOMICILE
    vs À L'EXTÉRIEUR sur ses derniers matchs arbitrés (certains arbitres
    sanctionnent nettement plus l'équipe extérieure). */
-async function loadRefereeCardSplit(refId) {
+async function loadRefereeCardSplit(refId, beforeTs = null) {
   const data = await fetchJSON(`${API}/referee/${refId}/events/last/0`, { ttl: TTL.standings });
-  const evs = ((data && data.events) || []).filter(e => e.status && e.status.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 15);
+  const evs = finishedEventsBefore(data && data.events, beforeTs).sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 15);
   const res = { home: { yellow: 0, red: 0, matches: 0 }, away: { yellow: 0, red: 0, matches: 0 } };
   await Promise.all(evs.map(async e => {
     try {
@@ -1495,12 +1773,17 @@ function weatherSectionHTML(ev, w) {
   </section>`;
 }
 
-/* ================= Cotes (une source, rafraîchissement temps réel) ================= */
-async function refreshOddsFor(eventId, bypassCache = true) {
+/* ================= Cotes du marché (actualisation périodique) ================= */
+async function refreshOddsFor(eventId, bypassCache = false) {
   try {
-    const data = await fetchJSON(`${API}/event/${eventId}/odds/1/all`, { ttl: TTL.odds, bypass: bypassCache });
+    const url = `${API}/event/${eventId}/odds/1/all`;
+    const data = await fetchJSON(url, { ttl: TTL.odds, bypass: bypassCache });
     const parsed = parseOdds(data);
-    if (parsed) state.oddsByEvent.set(eventId, parsed);
+    if (parsed) {
+      parsed.source = "SofaScore";
+      parsed.collectedAt = cacheTimestamp(url) || new Date().toISOString();
+      state.oddsByEvent.set(eventId, parsed);
+    }
     return parsed;
   } catch (_) { return null; }
 }
@@ -1566,17 +1849,18 @@ function booksSectionHTML(ev) {
     if (pinOdd && frOdd && pinOdd > 1) {
       const pinImpl = 1 / pinOdd;
       const frImpl = 1 / frOdd;
-      // rough: if FR odds higher than Pin, value vs sharp
+      // Écart de prix uniquement ; ce n'est pas une value du modèle.
       const edge = frOdd / pinOdd - 1;
       if (edge >= 0.03) {
-        edgeLines.push(`<div class="edge-vs-pin">Valeur vs Pinnacle sur <b>${lbl}</b> : ${frBook} ${fmt(frOdd)} vs Pin ${fmt(pinOdd)} (+${(edge * 100).toFixed(1)} %)</div>`);
+        edgeLines.push(`<div class="edge-vs-pin">Écart de cotes vs Pinnacle (hors modèle) sur <b>${lbl}</b> : ${frBook} ${fmt(frOdd)} vs Pin ${fmt(pinOdd)} (+${(edge * 100).toFixed(1)} %)</div>`);
       }
     }
   }
   const quota = b.quota || {};
+  const observed = b.observed_at ? ` · observée ${esc(fmtDateTime(b.observed_at))}` : "";
   return `<section class="section" data-books-box>
     <h3>Comparateur multi-books <span class="sub">Winamax · Unibet · Betclic · PMU · Pinnacle</span></h3>
-    <p class="hint">Meilleure cote FR marquée ★. Pinnacle = référence sharp. Cache serveur ~7 min pour préserver le quota (500 crédits/mois).</p>
+    <p class="hint">Meilleure cote FR marquée ★. Pinnacle = référence sharp. Cache serveur 10 min pour préserver le quota${observed}.</p>
     ${edgeLines.join("")}
     <div class="table-wrap"><table class="books-table">
       <thead><tr><th>Book</th><th>1</th><th>N</th><th>2</th><th>Over</th><th>Under</th></tr></thead>
@@ -1621,20 +1905,27 @@ function stopDetailTimers() {
 }
 
 async function loadDetail(id, baseEvent) {
-  const tid = baseEvent ? compIdOf(baseEvent) : null;
+  if (!baseEvent) {
+    const content = $("#detailContent");
+    if (content) content.innerHTML = `<div class="section"><div class="err">Match introuvable.</div></div>`;
+    return;
+  }
+  const targetKickoff = Number(baseEvent.startTimestamp);
+  const isPast = Number.isFinite(targetKickoff) && targetKickoff * 1000 <= Date.now();
+  const tid = compIdOf(baseEvent);
   const [eventRes, lineupsRes, h2hRes, home5Res, away5Res, home10Res, away10Res, home20Res, away20Res, oddsRes, booksRes, posRes] = await Promise.allSettled([
     fetchJSON(`${API}/event/${id}`, { ttl: TTL.event }),
     fetchJSON(`${API}/event/${id}/lineups`, { ttl: TTL.lineups }),
     fetchJSON(`${API}/event/${id}/h2h`, { ttl: 6 * 3600e3 }),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 5); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 5); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 10); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 10); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.homeTeam.id, 20); })(),
-    (async () => { const ev = baseEvent; return analyzeTeamLast5(ev.awayTeam.id, 20); })(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 5, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 5, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 10, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 10, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.homeTeam.id, 20, targetKickoff))(),
+    (async () => analyzeTeamLast5(baseEvent.awayTeam.id, 20, targetKickoff))(),
     refreshOddsFor(id, false),
     (async () => { try { return await fetchBooksOdds(baseEvent, false); } catch (_) { return null; } })(),
-    tid ? loadStandingsPositions(tid) : Promise.resolve(null),
+    tid && !isPast ? loadStandingsPositions(tid) : Promise.resolve(null),
   ]);
 
   const eventData = eventRes.status === "fulfilled" ? eventRes.value : null;
@@ -1665,7 +1956,7 @@ async function loadDetail(id, baseEvent) {
   };
   state.detailData.refCards = null;
   if (ev.referee && ev.referee.id) {
-    try { state.detailData.refCards = await loadRefereeCardSplit(ev.referee.id); } catch (_) {}
+    try { state.detailData.refCards = await loadRefereeCardSplit(ev.referee.id, ev.startTimestamp); } catch (_) {}
   }
   if (state.detailEventId !== id) return; // l'utilisateur a fermé entre-temps
   renderDetail();
@@ -1766,9 +2057,9 @@ function startDetailTimers() {
     if (!after || state.detailEventId !== id) return;
     updateOddsSections(before, after);
     const stamp = document.querySelector("[data-odds-updated]");
-    if (stamp) stamp.textContent = "actualisées à " + new Date().toLocaleTimeString("fr-FR");
+    if (stamp) stamp.textContent = `SofaScore · relevée ${fmtDateTime(after.collectedAt)} · actualisation 10 min`;
   };
-  state.oddsTimer = setInterval(maybeRefresh, 600000);
+  state.oddsTimer = setInterval(maybeRefresh, REFRESH_INTERVAL);
 }
 
 function updateOddsSections(before, after) {
@@ -1814,7 +2105,7 @@ function oddValueClass(edge, minEdge) {
 
 function oddsSectionHTML(ev, homeA, awayA) {
   const o = state.oddsByEvent.get(ev.id);
-  const stamp = `<span class="sub" data-odds-updated>${o ? "flux temps réel · maj manuelle possible" : ""}</span>`;
+  const stamp = `<span class="sub" data-odds-updated>${o ? `SofaScore · relevée ${esc(fmtDateTime(o.collectedAt))} · actualisation 10 min` : ""}</span>`;
   if (!o) {
     return `<div class="section" data-odds-box><h3>Cotes <span class="sub">source unique indicative</span></h3>
       <p class="hint">Les cotes de ce match ne sont pas encore disponibles dans le flux.</p></div>`;
@@ -1823,7 +2114,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
   /* Code couleur : compare le modèle xG aux cotes du marché.
      Vert = value (modèle > marché), Rouge = à éviter (modèle < marché). */
   let modelEdges = { home: null, draw: null, away: null };
-  if (homeA && awayA) {
+  if (isPreMatchEvent(ev) && homeA && awayA) {
     try {
       const lam = lambdasFor(homeA, awayA);
       if (lam) {
@@ -1857,30 +2148,34 @@ function oddsSectionHTML(ev, homeA, awayA) {
     : "";
 
   return `<section class="section" data-odds-box>
-    <h3>Cotes en temps réel ${stamp}</h3>
+    <h3>Cotes du marché ${stamp}</h3>
     <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 10 min si « Cotes live » activé.</p>
     <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
       <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
         <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
-        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Plus efficient que les bookmakers — sert de référence « cote juste ».</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Elle sert de référence de marché, pas de garantie de profit.</p>
         <p style="margin-bottom:0"><b style="color:var(--txt)">Value</b> = quand le modèle xG donne une proba supérieure au marché. Cote verte = le bookmaker paie plus que la vraie probabilité.</p>
       </div>
     </details>
     <div class="odds-grid">
-      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
-      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
-      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
+      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home && isPreMatchEvent(ev) ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
+      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw && isPreMatchEvent(ev) ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
+      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away && isPreMatchEvent(ev) ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
     </div>
     ${polyHTML}
     ${probBar}
     <div class="odds-row2">
-      <div class="market-box"><div class="m-title">Plus / moins de 2,5 buts</div>
-        ${mline("Plus de 2,5", o.ou25 && o.ou25["Over"], o.change["ou_Over"] || 0, o.ou25 && o.ou25.Over ? recAttrs("over25", "over", "Plus de 2,5 buts", o.ou25.Over, null, null) : null)}
-        ${mline("Moins de 2,5", o.ou25 && o.ou25["Under"], o.change["ou_Under"] || 0, o.ou25 && o.ou25.Under ? recAttrs("over25", "under", "Moins de 2,5 buts", o.ou25.Under, null, null) : null)}
+      <div class="market-box"><div class="m-title">Over/Under buts</div>
+        ${Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+          const label = line.replace(".", ",");
+          const change = side => o.change[`ou_${line}_${side}`] ?? (line === "2.5" ? o.change[`ou_${side}`] : 0);
+          return `${mline(`Plus de ${label}`, odds.Over, change("Over"), odds.Over && isPreMatchEvent(ev) ? recAttrs("ou", "over", `Plus de ${label} buts`, odds.Over, null, null, line) : null)}
+          ${mline(`Moins de ${label}`, odds.Under, change("Under"), odds.Under && isPreMatchEvent(ev) ? recAttrs("ou", "under", `Moins de ${label} buts`, odds.Under, null, null, line) : null)}`;
+        }).join("")}
       </div>
       <div class="market-box"><div class="m-title">Les deux équipes marquent</div>
-        ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
-        ${mline("Non", o.btts && o.btts["No"], o.change["btts_No"] || 0, o.btts && o.btts.No ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
+        ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes && isPreMatchEvent(ev) ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
+        ${mline("Non", o.btts && o.btts["No"], o.change["btts_No"] || 0, o.btts && o.btts.No && isPreMatchEvent(ev) ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
       </div>
     </div>
     ${o.dc ? `<div class="market-box" style="margin-top:8px"><div class="m-title">Double chance</div>
@@ -1943,6 +2238,7 @@ function buildOneModel(ev, homeA, awayA, label, opts) {
 }
 
 function modelSectionHTML(ev, homeA, awayA) {
+  const preMatch = isPreMatchEvent(ev);
   /* Rétrocompat : homeA/awayA = 5 matchs. On utilise aussi les analyses 10 et 20 si présentes. */
   const d = state.detailData || {};
   const h5 = d.homeAnalysis5 || homeA;
@@ -1957,6 +2253,8 @@ function modelSectionHTML(ev, homeA, awayA) {
   const m20 = buildOneModel(ev, h20, a20, "20 matchs", { useWeighted: true, homeAdv: 1.08 });
 
   const models = [m5, m10, m20].filter(Boolean);
+  const primary = models[0] || null;
+  const primaryQuality = primary ? { coverage: primary.coverage, nHome: primary.nHome, nAway: primary.nAway } : null;
   if (!models.length) {
     return `<section class="section" data-model-box><h3>Modèle de probabilités</h3>
       <div class="err">xG insuffisants pour construire le modèle (données non disponibles pour ces équipes).</div></section>`;
@@ -1964,7 +2262,6 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   const o = state.oddsByEvent.get(ev.id);
   const fair = o ? impliedProbs([o.home, o.draw, o.away]) : [null, null, null];
-  const fairOu = o && o.ou25 ? impliedProbs([o.ou25["Over"], o.ou25["Under"]]) : [null, null];
   const fairBtts = o && o.btts ? impliedProbs([o.btts["Yes"], o.btts["No"]]) : [null, null];
 
   const edgeCell = (m, f) => {
@@ -1973,8 +2270,8 @@ function modelSectionHTML(ev, homeA, awayA) {
     const cls = e >= 0.15 ? "edge-big-pos" : e <= -0.15 ? "edge-big-neg" : e >= 0.05 ? "edge-pos" : "edge-neg";
     return `<span class="${cls}">${e >= 0 ? "+" : ""}${(e * 100).toFixed(1).replace(".", ",")} %</span>`;
   };
-  const bar = p => `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
-  const rec = (market, sel, label, dec, p, f) => dec ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null) : null;
+  const bar = p => typeof p === "number" ? `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>` : "";
+  const rec = (market, sel, label, dec, p, f, line = null) => dec && preMatch && hasSufficientData(primaryQuality) ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null, line) : null;
 
   /* Accord / désaccord entre les fenêtres disponibles */
   let agreeNote = "";
@@ -2000,8 +2297,9 @@ function modelSectionHTML(ev, homeA, awayA) {
   }
 
   /* Verdict : on privilégie le modèle 5 (récent), sinon 10, sinon 20 */
-  const primary = m5 || m10 || m20;
-  const verdict = verdictBanner(modelCandidates(ev, primary.model, o));
+  const verdict = preMatch
+    ? verdictBanner(modelCandidates(ev, primary.model, o), primaryQuality)
+    : `<div class="verdict neutral"><b class="v-title">Analyse rétrospective</b><br>Ce match est passé ou en cours : aucune prédiction pré-match n’est enregistrée et aucune value n’est affichée.</div>`;
 
   const covLabel = (m) => {
     if (!m) return "";
@@ -2010,8 +2308,13 @@ function modelSectionHTML(ev, homeA, awayA) {
     return `couverture xG ${pctC}% (${conf}) · n=${m.nHome || "?"}/${m.nAway || "?"}`;
   };
 
-  const modelCol = (m, key) => m ? pct(m.model[key]) + bar(m.model[key]) : "—";
-  const edgeCol = (m, key, f) => m ? edgeCell(m.model[key], f) : "—";
+  const valueFor = (m, key) => typeof key === "function" ? key(m.model) : m.model[key];
+  const modelCol = (m, key) => {
+    if (!m) return "—";
+    const value = valueFor(m, key);
+    return pct(value) + bar(value);
+  };
+  const edgeCol = (m, key, f) => m ? edgeCell(valueFor(m, key), f) : "—";
 
   const hasMulti = models.length >= 2;
   const rowMulti = (lbl, key, f, recAttr) => {
@@ -2064,9 +2367,20 @@ function modelSectionHTML(ev, homeA, awayA) {
     let level, cls;
     if (cov >= 0.8 && nMin >= 10) { level = "haute"; cls = "pnl-pos"; }
     else if (cov >= 0.5 && nMin >= 5) { level = "moyenne"; cls = ""; }
-    else { level = "faible"; cls = "pnl-neg"; }
-    return ` <span class="sub" title="Confiance estimée (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — une value avec confiance faible est fragile">· Confiance <b class="${cls}">${level}</b></span>`;
+    else { level = "insuffisante"; cls = "pnl-neg"; }
+    return ` <span class="sub" title="Qualité des données (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — aucune value si les données sont insuffisantes">· Données <b class="${cls}">${level}</b></span>`;
   })();
+
+  const ouRows = o ? Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+    const label = line.replace(".", ",");
+    const fairOu = impliedProbs([odds.Over, odds.Under]);
+    return ["over", "under"].map(side => {
+      const isOver = side === "over";
+      const probability = modelOuProbability(primary.model, line, side);
+      const recAttr = rec("ou", side, `${isOver ? "Plus" : "Moins"} de ${label} buts`, isOver ? odds.Over : odds.Under, probability, fairOu[isOver ? 0 : 1], line);
+      return rowMulti(`${isOver ? "Plus" : "Moins"} de ${label} buts`, m => modelOuProbability(m, line, side), fairOu[isOver ? 0 : 1], recAttr);
+    }).join("");
+  }).join("") : "";
 
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
@@ -2081,7 +2395,7 @@ function modelSectionHTML(ev, homeA, awayA) {
         ${rowMulti("1 · Domicile", "home", fair[0], rec("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o && o.home, primary.model.home, fair[0]))}
         ${rowMulti("N · Nul", "draw", fair[1], rec("1x2", "X", "Match nul (N)", o && o.draw, primary.model.draw, fair[1]))}
         ${rowMulti("2 · Extérieur", "away", fair[2], rec("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o && o.away, primary.model.away, fair[2]))}
-        ${rowMulti("Plus de 2,5 buts", "over25", fairOu[0], rec("over25", "over", "Plus de 2,5 buts", o && o.ou25 && o.ou25.Over, primary.model.over25, fairOu[0]))}
+        ${ouRows}
         ${rowMulti("Les 2 équipes marquent (oui)", "btts", fairBtts[0], rec("btts", "yes", "Les 2 équipes marquent (oui)", o && o.btts && o.btts.Yes, primary.model.btts, fairBtts[0]))}
       </tbody>
     </table></div>
@@ -2369,14 +2683,14 @@ function showToast(msg) {
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => { t.hidden = true; }, 2600);
 }
-function modelProbFor(market, sel) {
+function modelProbFor(market, sel, line = null) {
   const d = state.detailData;
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
   const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis);
   if (!lam) return null;
   const m = poissonModel(lam.home, lam.away, currentRho());
   if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
-  if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
+  if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
   return null;
 }
@@ -2387,12 +2701,12 @@ function modelProbFor(market, sel) {
    - sansSaison : lambdas sans blend saisonnier, rho actif (axe « saison »)
    - sansPondération : lambdas sur moyennes simples (useWeighted false),
      rho actif (axe « pondération globale : recent+adversaire+lieu+saison ») */
-function dualModelProbsFor(d, market, sel) {
+function dualModelProbsFor(d, market, sel, line = null) {
   const empty = { poisson: null, dixon: null, sansSaison: null, sansPondération: null };
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return empty;
   const pick = m => {
     if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
-    if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
+    if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
     if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
     return null;
   };
@@ -2413,13 +2727,21 @@ function openRecordModal(ds) {
   const d = state.detailData;
   if (!d) return;
   const ev = d.ev;
+  if (!isPreMatchEvent(ev)) {
+    recordDraft = null;
+    showToast("Les paris pré-match ne sont plus modifiables après le coup d’envoi");
+    return;
+  }
+  const line = ds.market === "over25" ? 2.5 : ds.line !== undefined && ds.line !== null ? Number(ds.line) : null;
   let prob = num(ds.prob);
-  if (prob === null) prob = modelProbFor(ds.market, ds.sel);
+  if (prob === null) prob = modelProbFor(ds.market, ds.sel, line);
   const edge = num(ds.edge);
-  const dual = dualModelProbsFor(d, ds.market, ds.sel);
-  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge,
+  const dual = dualModelProbsFor(d, ds.market, ds.sel, line);
+  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge, line,
     probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson",
-    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération };
+    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération,
+    modelVersion: MODEL_VERSION, modelConfig: modelConfigForRecord(),
+    dataSources: dataSourcesForRecord(), odds: oddsSnapshotForEvent(ev.id), initialOdd: num(ds.odd) };
   $("#betModalMatch").textContent = `${ev.homeTeam.name} vs ${ev.awayTeam.name} · ${fmtDate(ev.startTimestamp)} ${fmtTime(ev.startTimestamp)}`;
   $("#betSelLabel").textContent = ds.label || ds.sel;
   const fairP = (prob !== null && edge !== null) ? prob - edge : null;
@@ -2451,20 +2773,30 @@ async function saveRecordedBet() {
   const odd = num($("#betOddInput").value), stake = num($("#betStakeInput").value);
   if (!odd || odd <= 1 || !stake || stake <= 0) { showToast("Cote et mise invalides"); return; }
   const ev = d.ev;
+  if (!isPreMatchEvent(ev)) { showToast("Impossible d’enregistrer un pari après le coup d’envoi"); return; }
   const meta = compMetaOf(ev);
+  const createdAt = new Date().toISOString();
+  const oddFromSource = recordDraft.initialOdd === odd && recordDraft.odds;
   betsData.bets.push({
     id: "b" + Date.now(), eventId: ev.id,
     match: `${ev.homeTeam.name} vs ${ev.awayTeam.name}`,
     homeTeam: ev.homeTeam.name, awayTeam: ev.awayTeam.name,
     competition: meta.name || "", kickoff: ev.startTimestamp,
     market: recordDraft.market, selection: recordDraft.selection, label: recordDraft.label,
+    line: recordDraft.line ?? null,
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
     probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
     modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? "poisson" : null),
+    modelVersion: recordDraft.modelVersion || MODEL_VERSION,
+    modelConfig: recordDraft.modelConfig || null,
+    dataSources: recordDraft.dataSources || dataSourcesForRecord(),
+    odds: oddFromSource ? recordDraft.odds : null,
+    oddSource: oddFromSource ? (recordDraft.odds.source || "SofaScore") : "manual",
+    oddObservedAt: oddFromSource ? recordDraft.odds.observedAt : createdAt,
     source: recordDraft.prob !== null ? "model" : "manual",
     status: "open", pnl: null, finalScore: null,
-    createdAt: new Date().toISOString(),
+    createdAt,
   });
   await saveBetsData();
   $("#betModal").hidden = true;
@@ -2503,6 +2835,7 @@ function openBetsView() {
   updateBottomBar();
   settleOpenBets().then(() => { renderBetsView(); updateBottomBar(); }).catch(() => {});
   loadStorageInfo().then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
+  loadBacktestReport();
 }
 function closeBetsView() {
   stopDetailTimers();
@@ -2546,7 +2879,9 @@ function goToBottomTab(tab) {
   });
   updateBottomBar();
 }
-function marketLabel(m) {
+function marketLabel(m, line = null) {
+  if (m === "ou") return `Over/Under${line !== null && line !== undefined ? ` ${String(line).replace(".", ",")}` : ""}`;
+  if (typeof m === "string" && m.startsWith("ou_")) return `Over/Under ${m.slice(3).replace(".", ",")}`;
   return { "1x2": "1X2", over25: "Plus de 2,5 buts", btts: "Les 2 équipes marquent" }[m] || m;
 }
 /* Verdict du duel Poisson vs Dixon-Coles pour un pari réglé (§10 CdC) :
@@ -2570,7 +2905,7 @@ function betItemHTML(b) {
   return `<div class="bet-item">
     <div class="bet-main">
       <div class="bet-match">${esc(b.match)}${b.finalScore ? `<span class="bet-score">${esc(b.finalScore)}</span>` : ""}</div>
-      <div class="bet-sub">${esc(dateTxt)}${b.competition ? " · " + esc(b.competition) : ""} · ${esc(marketLabel(b.market))}</div>
+      <div class="bet-sub">${esc(dateTxt)}${b.competition ? " · " + esc(b.competition) : ""} · ${esc(marketLabel(b.market, b.line))}</div>
       <div class="bet-sel"><b>${esc(b.label)}</b> — cote ${fmt2(b.odd)} · mise ${fmtEUR(b.stake)}${probTxt}${edgeTxt}${clvTxt}${duelTxt}</div>
     </div>
     <div class="bet-side">
@@ -2678,10 +3013,10 @@ function renderBetsView() {
     <label class="modal-field" style="margin-top:6px">Clé API The Odds API
       <input id="setOddsApiKey" class="num-input" type="password" placeholder="Coller une nouvelle clé…" autocomplete="off"></label>
     <div class="settings-grid" style="grid-template-columns:1fr 1fr">
-      <label class="modal-field" style="margin-top:6px">Cache (secondes)
-        <input id="setOddsCacheTtl" class="num-input" type="number" step="60" min="60" inputmode="numeric" value="600"></label>
-      <label class="modal-field" style="margin-top:6px">Intervalle poll (secondes)
-        <input id="setOddsPollInterval" class="num-input" type="number" step="60" min="60" inputmode="numeric" value="600"></label>
+      <label class="modal-field" style="margin-top:6px">Cache (secondes, minimum 600)
+        <input id="setOddsCacheTtl" class="num-input" type="number" step="60" min="600" inputmode="numeric" value="600"></label>
+      <label class="modal-field" style="margin-top:6px">Intervalle poll (secondes, minimum 600)
+        <input id="setOddsPollInterval" class="num-input" type="number" step="60" min="600" inputmode="numeric" value="600"></label>
     </div>
     <div style="display:flex;gap:8px;margin-top:12px">
       <button class="btn primary" data-save-odds-config="1" style="flex:1">Enregistrer la configuration</button>
@@ -2702,8 +3037,8 @@ function renderBetsView() {
         ${kpi(`<span class="${modelPnl >= 0 ? "pnl-pos" : "pnl-neg"}">${pnlFmt(modelPnl)}</span>`, "PnL des paris modèle")}
       </div>
       ${stats.clvCount
-        ? `<p class="hint" style="margin-top:10px"><b>CLV moyen (indicatif) : <span class="${stats.avgClv >= 0 ? "pnl-pos" : "pnl-neg"}">${stats.avgClv >= 0 ? "+" : ""}${stats.avgClv.toFixed(1).replace(".", ",")} %</span></b> sur ${stats.clvCount} pari(s) — ${pct1(stats.pctClvPos)} ont battu la dernière cote relevée avant le coup d'envoi. Référence : même bookmaker (relevés du serveur toutes les 5 min), donc indicatif — pas la clôture « sharp ».</p>`
-        : `<p class="hint" style="margin-top:10px">CLV : le serveur relève les cotes toutes les 5 minutes ; la dernière cote avant chaque coup d'envoi sera comparée à la cote prise (indicatif, même bookmaker).</p>`}
+        ? `<p class="hint" style="margin-top:10px"><b>CLV moyen (indicatif) : <span class="${stats.avgClv >= 0 ? "pnl-pos" : "pnl-neg"}">${stats.avgClv >= 0 ? "+" : ""}${stats.avgClv.toFixed(1).replace(".", ",")} %</span></b> sur ${stats.clvCount} pari(s) — ${pct1(stats.pctClvPos)} ont battu la dernière cote relevée avant le coup d'envoi. Référence : même bookmaker (relevés du serveur toutes les 10 min), donc indicatif — pas la clôture « sharp ».</p>`
+        : `<p class="hint" style="margin-top:10px">CLV : le serveur relève les cotes toutes les 10 minutes ; la dernière cote avant chaque coup d'envoi sera comparée à la cote prise (indicatif, même bookmaker).</p>`}
       ${stats.duelCount > 0 ? `<div class="kpi-row" style="margin-top:10px">
         <div class="kpi"><div class="k-lbl">Duel Poisson vs Dixon · Brier moyen</div><div class="k-val">P ${stats.brierPoisson.toFixed(3)} / D <span class="${stats.brierDixon <= stats.brierPoisson ? "pnl-pos" : "pnl-neg"}">${stats.brierDixon.toFixed(3)}</span></div></div>
         <div class="kpi"><div class="k-lbl">Paris où le modèle était plus proche</div><div class="k-val">Poisson ${stats.duelPoissonWins} · Dixon ${stats.duelDixonWins}${stats.duelTies ? ` · égalité ${stats.duelTies}` : ""}</div></div>
@@ -2727,6 +3062,11 @@ function renderBetsView() {
       </div>`}
   </section>
 
+  <section class="section" id="backtestSection">
+    <h3>Backtest chronologique <span class="sub">validation hors échantillon</span></h3>
+    ${backtestHTML(state.backtestReport)}
+  </section>
+
   <section class="section" id="betsOpenSection">
     <h3>Paris en cours <span class="sub">${openBets.length} ouvert(s) · ${fmtEUR(openExposure)} en jeu</span></h3>
     ${openBets.length ? openBets.map(betItemHTML).join("") : `<p class="hint">Aucun pari en cours. Ouvrez un match, cliquez sur une cote (par exemple 2,15) ou sur « + Paris » dans le modèle pour l'enregistrer ici.</p>`}
@@ -2745,6 +3085,47 @@ function renderBetsView() {
 const ODDS_CONFIG_URL = BETS_URL ? "/api/odds-config" : null;
 const ODDS_QUOTA_URL = BETS_URL ? "/api/odds-quota" : null;
 const STORAGE_URL = BETS_URL ? "/api/storage" : null;
+const BACKTEST_URL = BETS_URL ? "/api/backtest" : null;
+
+async function loadBacktestReport() {
+  if (!BACKTEST_URL) return;
+  try {
+    const r = await fetch(BACKTEST_URL, { cache: "no-store" });
+    if (r.ok) {
+      state.backtestReport = await r.json();
+      if (!$("#betsView").hidden) renderBetsView();
+    }
+  } catch (_) {}
+}
+
+function backtestHTML(report) {
+  if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
+  const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
+  const sourceText = c => [
+    c.sofaSnapshots ? `Sofa ${c.sofaSnapshots}` : "",
+    c.unibetSnapshots ? `Unibet ${c.unibetSnapshots}` : "",
+    c.polymarketSnapshots ? `Poly ${c.polymarketSnapshots}` : "",
+  ].filter(Boolean).join(" · ") || "—";
+  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
+  const coverageHtml = rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
+  const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
+  if (report.status !== "ok") {
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${coverageHtml}${licenceNote}`;
+  }
+  const test = report.test;
+  const metricText = values => values && values.n
+    ? `Brier ${values.brier.toFixed(3)} · Log Loss ${values.logLoss.toFixed(3)} · n=${values.n}`
+    : "données insuffisantes";
+  return `<p class="hint">Sélection de la configuration sur la période d'apprentissage, puis évaluation sur une période postérieure. Aucun résultat du test n'est utilisé pour choisir le modèle.</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-lbl">Apprentissage</div><div class="k-val">${report.train.count}</div></div>
+      <div class="kpi"><div class="k-lbl">Test chronologique</div><div class="k-val">${test.count}</div></div>
+      <div class="kpi"><div class="k-lbl">Configuration choisie</div><div class="k-val">${esc(test.selectedConfig)}</div></div>
+    </div>
+    <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
+    ${coverageHtml}
+    ${licenceNote}`;
+}
 
 async function loadStorageInfo() {
   if (!STORAGE_URL) return;
@@ -2764,7 +3145,10 @@ function storageInfoHTML() {
   if (s.bets) parts.push(`paris ${s.bets.count} (${fmtSize(s.bets.bytes)})`);
   if (s.predictions) parts.push(`prédictions ${s.predictions.count} matchs (${fmtSize(s.predictions.bytes)})`);
   if (s.snapshots) parts.push(`cotes ${s.snapshots.count} relevés (${fmtSize(s.snapshots.bytes)})`);
-  return parts.length ? `<p class="hint" style="margin:2px 0 6px">Fichiers collectés : ${parts.join(" · ")}</p>` : "";
+  const total = s.totalBytes ?? (s.bets?.bytes || 0) + (s.predictions?.bytes || 0) + (s.snapshots?.bytes || 0);
+  const budget = s.budgetBytes || 70 * 1024 * 1024;
+  const warning = s.withinBudget === false ? ` <span style="color:var(--amber)">Dépassement du budget serveur ; les paris et prédictions sont conservés.</span>` : "";
+  return parts.length ? `<p class="hint" style="margin:2px 0 6px">Fichiers collectés : ${parts.join(" · ")} · Total ${fmtSize(total)} / ${fmtSize(budget)}${warning}</p>` : "";
 }
 
 async function loadOddsConfigIntoUI() {
@@ -2841,7 +3225,8 @@ async function clearOddsApiKey() {
 }
 
 /* ================= Événements globaux ================= */
-function init() {
+async function init() {
+  await loadCompetitionsConfig();
   if ("serviceWorker" in navigator && (location.protocol === "http:" || location.protocol === "https:")) {
     /* Enregistrement du SW avec updateViaCache: none + reg.update() forcé à
        chaque chargement : le navigateur re-vérifie sw.js à chaque visite et
@@ -2886,9 +3271,6 @@ function init() {
   $("#refreshBtn").addEventListener("click", async () => {
     $("#refreshBtn").disabled = true;
     try {
-      /* vide les caches fixtures pour forcer un rechargement réel */
-      Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX) && (k.includes("/events/") || k.includes("unique-tournament"))).forEach(k => localStorage.removeItem(k));
-      state.compEvents.clear();
       await loadAllFixtures(true);
       setStatus("Données rechargées à " + new Date().toLocaleTimeString("fr-FR"));
     } catch (e) {
@@ -2939,7 +3321,10 @@ function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
+}
+if (typeof document === "undefined") {
+  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

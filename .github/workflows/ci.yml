@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: Syntax checks
+        run: |
+          python3 -m py_compile server.py
+          python3 -m json.tool competitions.json >/dev/null
+          node --check app.js
+          node --check sw.js
+          bash -n install.sh
+          bash -n lancer.sh
+      - name: Client regression tests
+        run: |
+          node tests/fetch_json.test.js
+          node tests/temporal.test.js
+          node tests/competitions.test.js
+          node tests/storage.test.js
+          node tests/over_under.test.js
+          node tests/render.test.js
+      - name: Server regression tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py'

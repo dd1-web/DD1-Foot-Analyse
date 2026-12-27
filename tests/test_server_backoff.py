@@ -1,0 +1,141 @@
+import importlib.util
+import json
+import os
+import tempfile
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ServerBackoffTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data_dir = tempfile.TemporaryDirectory()
+        cls.previous_data_dir = os.environ.get("DD1_DATA_DIR")
+        os.environ["DD1_DATA_DIR"] = cls.data_dir.name
+        spec = importlib.util.spec_from_file_location(
+            "dd1_server_under_test", ROOT / "server.py"
+        )
+        cls.server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.server)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.previous_data_dir is None:
+            os.environ.pop("DD1_DATA_DIR", None)
+        else:
+            os.environ["DD1_DATA_DIR"] = cls.previous_data_dir
+        cls.data_dir.cleanup()
+
+    def setUp(self):
+        self.server._UPSTREAM_BACKOFF.clear()
+
+    def test_refresh_minimum(self):
+        self.assertEqual(self.server._refresh_seconds(60), 600)
+        self.assertEqual(self.server._refresh_seconds(1200), 1200)
+        self.assertEqual(self.server._refresh_seconds("invalid"), 600)
+
+    def test_fetch_url_backoff(self):
+        calls = []
+
+        def blocked(req, timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 403, "blocked", {}, None)
+
+        with patch.object(self.server, "USER_AGENTS", ["test-agent"]), patch.object(
+            self.server.urllib.request, "urlopen", blocked
+        ):
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._fetch_url("https://www.sofascore.com/api/v1/test")
+            self.assertEqual(len(calls), 1)
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._fetch_url("https://www.sofascore.com/api/v1/test")
+            self.assertEqual(len(calls), 1)
+
+    def test_odds_fetch_backoff(self):
+        calls = []
+
+        def blocked(req, timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 403, "blocked", {}, None)
+
+        url = "https://api.the-odds-api.com/v4/test"
+        with patch.object(self.server.urllib.request, "urlopen", blocked):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.server._odds_fetch(url)
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._odds_fetch(url)
+        self.assertEqual(len(calls), 1)
+
+    def test_success_clears_backoff(self):
+        key = "www.sofascore.com"
+        self.server._UPSTREAM_BACKOFF[key] = (time.time() - 1, 1)
+
+        class Response:
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"ok":true}'
+
+        with patch.object(
+            self.server.urllib.request, "urlopen", lambda req, timeout: Response()
+        ):
+            status, _, body = self.server._fetch_url(
+                "https://www.sofascore.com/api/v1/test"
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'{"ok":true}')
+        self.assertNotIn(key, self.server._UPSTREAM_BACKOFF)
+
+    def test_snapshot_size_budget(self):
+        now = time.time()
+        rows = [{"ts": now - index, "payload": "x" * 100} for index in range(5)]
+        target = Path(self.data_dir.name) / "budget.jsonl"
+        with patch.object(self.server, "SNAPSHOT_FILE", target), patch.object(
+            self.server, "SNAPSHOT_MAX_BYTES", 250
+        ):
+            kept = self.server.prune_snapshots(rows)
+        self.assertLess(len(kept), len(rows))
+        self.assertLessEqual(target.stat().st_size, 250)
+        self.assertGreaterEqual(kept[-1]["ts"], kept[0]["ts"])
+
+    def test_competitions_config_is_shared(self):
+        config = json.loads((ROOT / "competitions.json").read_text(encoding="utf-8"))
+        ids = [int(c["tid"]) for c in config]
+        self.assertEqual(len(ids), len(set(ids)))
+        enabled = [int(c["tid"]) for c in config if c.get("enabled", True)]
+        self.assertEqual(self.server.LEAGUE_IDS, enabled)
+        for competition in config:
+            tid = int(competition["tid"])
+            self.assertTrue(competition["name"])
+            self.assertEqual(self.server.SOFA_TO_ODDS_SPORT[tid], competition["oddsSport"])
+            self.assertEqual(self.server.KAMBI_PATHS[tid], competition["kambiPath"])
+
+    def test_csv_includes_ou_line(self):
+        body = self.server.bets_to_csv({"bets": [{
+            "market": "ou", "line": 1.5, "selection": "over", "label": "Plus de 1,5 buts",
+            "odd": 1.8, "stake": 10, "eventId": 1,
+        }]})
+        self.assertIn("Over/Under 1,5", body)
+
+    def test_odds_payload_metadata(self):
+        payload = self.server.build_odds_payload("Home", "Away", "", None)
+        self.assertEqual(payload["source"], "The Odds API")
+        self.assertIn("observed_at", payload)
+        self.assertTrue(payload["observed_at"])
+
+
+if __name__ == "__main__":
+    unittest.main()
