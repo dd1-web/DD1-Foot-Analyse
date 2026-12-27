@@ -271,6 +271,27 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(report["autoEvolution"]["toConfig"], "fenetre20")
         analysis = {item["key"]: item for item in report["adjustmentAnalysis"]}
         self.assertEqual(analysis["fenêtre20"]["status"], "ameliore")
+        reliability = {item["key"]: item for item in report["marketReliability"]}
+        self.assertEqual(reliability["1x2"]["preferred"], "fenetre20")
+        self.assertEqual(reliability["1x2"]["fullVerdictAccuracy"], 0)
+        self.assertEqual(reliability["1x2"]["fenetre20VerdictAccuracy"], 1)
+
+    def test_market_reliability_uses_paired_test_records(self):
+        predictions = [self.prediction(day, "full") for day in range(1, 501)]
+        report = backtest.build_backtest_report(predictions)
+        reliability = {item["key"]: item for item in report["marketReliability"]}
+        self.assertEqual(set(reliability), {"1x2", "btts", "ou_1.5", "ou_2.5"})
+        for item in reliability.values():
+            self.assertEqual(item["matches"], 150)
+            self.assertEqual(item["verdictMatches"], 150)
+            self.assertEqual(item["status"], "ok")
+            self.assertEqual(item["preferred"], "full")
+            self.assertEqual(item["fullVerdictAccuracy"], 1)
+            self.assertEqual(item["fenetre20VerdictAccuracy"], 0)
+            self.assertEqual(len(item["fullCalibration"]), 5)
+            self.assertEqual(len(item["fenetre20Calibration"]), 5)
+        small_report = backtest.build_backtest_report(predictions[:6])
+        self.assertTrue(all(item["status"] == "indetermine" for item in small_report["marketReliability"]))
 
     def test_adjustment_analysis_compares_each_axes_with_paired_validation(self):
         predictions = [self.prediction(day, "full") for day in range(1, 501)]
