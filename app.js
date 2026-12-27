@@ -72,6 +72,7 @@ const state = {
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
+  backtestReport: null,
   dayOffset: 0,
   leagueFilter: "all",
   search: "",
@@ -756,6 +757,7 @@ async function recordPredictionForEvent(d) {
     predictionsData.predictions.push({
       eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: recordedAt, recordedAt,
       home: ev.homeTeam.name, away: ev.awayTeam.name,
+      competition: compMetaOf(ev).name || "", competitionId: compIdOf(ev) || null,
       probs, settled: false,
       modelVersion: MODEL_VERSION,
       modelConfig: modelConfigForRecord(),
@@ -2833,6 +2835,7 @@ function openBetsView() {
   updateBottomBar();
   settleOpenBets().then(() => { renderBetsView(); updateBottomBar(); }).catch(() => {});
   loadStorageInfo().then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
+  loadBacktestReport();
 }
 function closeBetsView() {
   stopDetailTimers();
@@ -3059,6 +3062,11 @@ function renderBetsView() {
       </div>`}
   </section>
 
+  <section class="section" id="backtestSection">
+    <h3>Backtest chronologique <span class="sub">validation hors échantillon</span></h3>
+    ${backtestHTML(state.backtestReport)}
+  </section>
+
   <section class="section" id="betsOpenSection">
     <h3>Paris en cours <span class="sub">${openBets.length} ouvert(s) · ${fmtEUR(openExposure)} en jeu</span></h3>
     ${openBets.length ? openBets.map(betItemHTML).join("") : `<p class="hint">Aucun pari en cours. Ouvrez un match, cliquez sur une cote (par exemple 2,15) ou sur « + Paris » dans le modèle pour l'enregistrer ici.</p>`}
@@ -3077,6 +3085,40 @@ function renderBetsView() {
 const ODDS_CONFIG_URL = BETS_URL ? "/api/odds-config" : null;
 const ODDS_QUOTA_URL = BETS_URL ? "/api/odds-quota" : null;
 const STORAGE_URL = BETS_URL ? "/api/storage" : null;
+const BACKTEST_URL = BETS_URL ? "/api/backtest" : null;
+
+async function loadBacktestReport() {
+  if (!BACKTEST_URL) return;
+  try {
+    const r = await fetch(BACKTEST_URL, { cache: "no-store" });
+    if (r.ok) {
+      state.backtestReport = await r.json();
+      if (!$("#betsView").hidden) renderBetsView();
+    }
+  } catch (_) {}
+}
+
+function backtestHTML(report) {
+  if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
+  if (report.status !== "ok") {
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>`;
+  }
+  const test = report.test;
+  const metricText = values => values && values.n
+    ? `Brier ${values.brier.toFixed(3)} · Log Loss ${values.logLoss.toFixed(3)} · n=${values.n}`
+    : "données insuffisantes";
+  const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
+  const rows = coverage.filter(c => c.predictions > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
+  return `<p class="hint">Sélection de la configuration sur la période d'apprentissage, puis évaluation sur une période postérieure. Aucun résultat du test n'est utilisé pour choisir le modèle.</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-lbl">Apprentissage</div><div class="k-val">${report.train.count}</div></div>
+      <div class="kpi"><div class="k-lbl">Test chronologique</div><div class="k-val">${test.count}</div></div>
+      <div class="kpi"><div class="k-lbl">Configuration choisie</div><div class="k-val">${esc(test.selectedConfig)}</div></div>
+    </div>
+    <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
+    ${rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`}
+    <p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
+}
 
 async function loadStorageInfo() {
   if (!STORAGE_URL) return;
@@ -3275,7 +3317,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML });
+  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

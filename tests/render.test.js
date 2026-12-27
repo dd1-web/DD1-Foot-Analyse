@@ -51,6 +51,21 @@ try {
   assert(modelHtml.includes("data-line=\"1.5\""));
   assert(oddsHtml.includes("Over/Under buts"));
   assert(oddsHtml.includes("data-line=\"3.5\""));
+  const backtestHtml = pf.backtestHTML({
+    status: "ok",
+    train: { count: 4 },
+    test: {
+      count: 2,
+      selectedConfig: "full",
+      model: { n: 10, brier: 0.2, logLoss: 0.5 },
+      market: { n: 8, brier: 0.3, logLoss: 0.6 },
+    },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, coverageStatus: "données_locales" }] },
+  });
+  assert(backtestHtml.includes("Premier League"));
+  assert(backtestHtml.includes("full"));
+  assert(backtestHtml.includes("licences"));
+  assert(pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2 }).includes("Pas assez de données"));
   console.log("multi-line render tests: OK");
 } catch (err) {
   console.error(err);

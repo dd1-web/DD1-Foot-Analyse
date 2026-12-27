@@ -10,6 +10,7 @@ qui aboutit, et le navigateur ne parle qu'à 127.0.0.1.
 
 Lancement : python3 server.py   (port 8080, comme http.server)
 """
+import backtest
 import calendar
 import csv
 import gzip
@@ -875,6 +876,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_bets_get()
         elif path == "/api/predictions":
             self.handle_predictions_get()
+        elif path == "/api/backtest":
+            self.handle_backtest_get()
         elif path == "/api/closing":
             self.handle_closing()
         elif path == "/api/moves":
@@ -936,6 +939,20 @@ class Handler(SimpleHTTPRequestHandler):
             self._send(200, "application/json", json.dumps({"ok": True, "count": len(clean["bets"])}).encode("utf-8"))
         except Exception as e:
             self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
+
+    def handle_backtest_get(self):
+        try:
+            try:
+                data = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+            predictions = data.get("predictions") if isinstance(data, dict) else []
+            if not isinstance(predictions, list):
+                predictions = []
+            report = backtest.build_backtest_report(predictions, COMPETITIONS_CONFIG)
+            self._send(200, "application/json", json.dumps(report, ensure_ascii=False).encode("utf-8"))
+        except Exception as e:
+            self._send(500, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
 
     # ---- Prédictions automatiques (predictions.json) : une entrée par fiche
     # consultée, avec les probras de chaque configuration du modèle (§13.4,

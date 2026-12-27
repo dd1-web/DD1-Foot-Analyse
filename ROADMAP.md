@@ -24,6 +24,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
 - Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
 - Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
+- Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
 
 ## Matrice des critères du MVP
 
@@ -38,7 +39,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
 | Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
-| Backtest chronologique | Non implémenté | Construire une validation train/test chronologique sans fuite temporelle |
+| Backtest chronologique | Partiel : hold-out v1 sur les prédictions locales horodatées | Ajouter les imports historiques multi-saisons et les tests d'ablation hors échantillon |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
 | Couverture et licences documentées | Partiel : matrice initiale dans `DATA_SOURCES.md` | Mesurer les champs/couvertures et valider les licences avant publication |
 
@@ -62,7 +63,7 @@ La détection de value et les paris Over/Under multi-lignes sont implémentés. 
 
 ### Phase 4 — Backtesting sérieux
 
-Le suivi des prédictions réglées n'est pas un backtest chronologique. Cette phase reste à construire avant toute conclusion de performance.
+Le endpoint `/api/backtest` fournit désormais un hold-out chronologique sur les prédictions locales valides. Il ne réentraîne pas encore le modèle sur des données historiques externes ; cette phase reste à compléter avant toute conclusion de performance.
 
 ### Phase 5 — Automatisation globale
 
