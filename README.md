@@ -38,7 +38,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 ## Fonctionnalités
 
 - **Matchs sur 5 jours** : 12 compétitions européennes suivies
-- **Cotes du marché actualisées toutes les 10 min** : 1X2, BTTS, Over/Under 2,5 buts visible, double chance ; les autres lignes restent calculées pour le modèle mais masquées
+- **Cotes du marché actualisées toutes les 10 min** : 1X2, BTTS, Over/Under 1,5 et 2,5 buts visibles, double chance ; les autres lignes restent calculées pour le modèle mais masquées
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative

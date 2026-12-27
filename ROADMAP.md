@@ -8,7 +8,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 
 - Relais SofaScore, cache et backoff anti-403/429, actualisations périodiques à 10 minutes.
 - Modèle Poisson de référence, Dixon-Coles configurable, fenêtres 5/10/20 matchs, contexte domicile/extérieur, adversaires et saison.
-- Marchés 1X2, Over/Under 2,5 buts et BTTS, probabilités implicites avec retrait de la marge par normalisation.
+- Marchés 1X2, Over/Under 1,5 et 2,5 buts et BTTS, probabilités implicites avec retrait de la marge par normalisation.
 - Prédictions automatiques, paris paper trading, règlement, Brier, Log Loss, CLV et ablations indicatives.
 - Interface mobile/PWA, compositions et absences, comparateur multi-bookmakers, CI GitHub Actions.
 
@@ -23,8 +23,8 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les textes contredisant le modèle ou les délais de collecte sont corrigés.
 - Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
 - Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
-- Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
-- Limite utilisateur Over/Under à 2,5 buts : seule cette ligne est visible et enregistrable ; les autres lignes restent calculées pour le modèle et le backtest mais sont masquées. Les anciens paris ne sont pas supprimés.
+- Moteur Over/Under étendu à toutes les lignes disponibles pour les probabilités, le backtest, le règlement, l’export CSV et le laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
+- Lignes Over/Under visibles et enregistrables : 1,5 et 2,5 buts ; les autres lignes restent calculées pour le modèle et le backtest mais sont masquées. Les anciens paris ne sont pas supprimés.
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
 - Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
 - Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
@@ -47,7 +47,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Source et horodatage de chaque donnée | Partiel : métadonnées brutes et bookmakers ajoutés aux nouvelles prédictions et relevés | Étendre la conservation des données brutes aux imports historiques |
 | Matchs incomplets signalés | Partiel : couverture xG, alertes de compositions repliées, snapshots dans les nouvelles prédictions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
-| Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 2,5 visible ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
+| Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 1,5 et 2,5 visibles ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
@@ -72,7 +72,7 @@ Les ajustements existants sont conservés. Leur apport doit être validé hors �
 
 ### Phase 3 — Cotes et value
 
-La détection de value et les paris Over/Under 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Les nouvelles prédictions conservent les lignes, bookmakers et horodatages ; le backtest expose les métriques par bookmaker dans un bloc replié par défaut. Restent à faire : étendre cette traçabilité aux exports et aux données historiques.
+La détection de value et les paris Over/Under 1,5 et 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Les nouvelles prédictions conservent les lignes, bookmakers et horodatages ; le backtest expose les métriques par bookmaker dans un bloc replié par défaut. Restent à faire : étendre cette traçabilité aux exports et aux données historiques.
 
 ### Phase 4 — Backtesting sérieux
 
