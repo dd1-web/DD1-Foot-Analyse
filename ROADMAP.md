@@ -24,6 +24,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
 - Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
 - Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
+- Limite utilisateur Over/Under à 2,5 buts : seule cette ligne est visible et enregistrable ; les autres lignes restent calculées pour le modèle et le backtest mais sont masquées. Les anciens paris ne sont pas supprimés.
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
 - Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
 - Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
@@ -38,7 +39,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Source et horodatage de chaque donnée | Partiel : métadonnées ajoutées aux nouvelles prédictions et cotes | Conserver les données brutes avec `retrieved_at`, `event_time` et version de métrique |
 | Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
-| Probabilités 1X2, Over/Under et BTTS | Implémenté : lignes Over/Under disponibles, modèle, value, paris et laboratoire | Valider la couverture des lignes par source et par compétition |
+| Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 2,5 visible ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
@@ -63,7 +64,7 @@ Les ajustements existants sont conservés. Leur apport doit être validé hors �
 
 ### Phase 3 — Cotes et value
 
-La détection de value et les paris Over/Under multi-lignes sont implémentés. Restent à faire : traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
+La détection de value et les paris Over/Under 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Restent à faire : traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
 
 ### Phase 4 — Backtesting sérieux
 

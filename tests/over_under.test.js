@@ -34,6 +34,10 @@ const parsed = pf.parseOdds({
   ],
 });
 assert.deepEqual(Object.keys(parsed.ouLines), ["1.5", "2.5", "3.5"]);
+assert.deepEqual(Object.keys(pf.visibleOuLinesOf(parsed)), ["2.5"]);
+assert(pf.isRecordableOuMarket("ou", 2.5));
+assert(!pf.isRecordableOuMarket("ou", 3.5));
+assert(pf.isRecordableOuMarket("over25", null));
 assert.equal(parsed.ou25, parsed.ouLines["2.5"]);
 assert.equal(parsed.change.ou_Over, -1);
 assert.equal(parsed.change["ou_3.5_Under"], 2);
@@ -42,11 +46,12 @@ const candidates = pf.modelCandidates({
   homeTeam: { name: "Home", shortName: "H" },
   awayTeam: { name: "Away", shortName: "A" },
 }, model, parsed);
-assert(candidates.some(c => c.key === "ou_1.5_over"));
-assert(candidates.some(c => c.key === "ou_1.5_under"));
-assert(candidates.some(c => c.key === "ou_3.5_over"));
-assert.deepEqual(pf.candToRecord(candidates.find(c => c.key === "ou_1.5_over")), {
-  market: "ou", sel: "over", line: "1.5",
+assert(candidates.some(c => c.key === "ou_2.5_over"));
+assert(candidates.some(c => c.key === "ou_2.5_under"));
+assert(!candidates.some(c => c.key === "ou_1.5_over"));
+assert(!candidates.some(c => c.key === "ou_3.5_over"));
+assert.deepEqual(pf.candToRecord(candidates.find(c => c.key === "ou_2.5_over")), {
+  market: "ou", sel: "over", line: "2.5",
 });
 
 const bet = { market: "ou", line: 1.5, selection: "over", stake: 10, odd: 2 };

@@ -324,6 +324,16 @@ function ouLinesOf(o) {
   if (o.ouLines && typeof o.ouLines === "object" && Object.keys(o.ouLines).length) return o.ouLines;
   return o.ou25 ? { "2.5": o.ou25 } : {};
 }
+const MAX_VISIBLE_OU_LINE = 2.5;
+function isVisibleOuLine(line) {
+  return Number.isFinite(Number(line)) && Number(line) === MAX_VISIBLE_OU_LINE;
+}
+function visibleOuLinesOf(o) {
+  return Object.fromEntries(Object.entries(ouLinesOf(o)).filter(([line]) => isVisibleOuLine(String(line).replace(",", "."))));
+}
+function isRecordableOuMarket(market, line) {
+  return !isOuMarket(market) || isVisibleOuLine(line ?? (market === "over25" ? 2.5 : null));
+}
 function isOuMarket(market) { return market === "ou" || market === "over25"; }
 function modelOuProbability(model, line, selection) {
   if (!model || line === null || line === undefined || !Number.isFinite(Number(line)) || selection === null || selection === undefined) return null;
@@ -470,7 +480,7 @@ function modelCandidates(ev, model, o) {
     mk("2", `Victoire ${as} (2)`, "2", model.away, o.away, fair[2]),
     mk("btts", "Les 2 équipes marquent (oui)", "BTTS", model.btts, o.btts && o.btts.Yes, fairB[0]),
   ];
-  for (const [line, odds] of Object.entries(ouLinesOf(o))) {
+  for (const [line, odds] of Object.entries(visibleOuLinesOf(o))) {
     const fairOu = impliedProbs([odds.Over, odds.Under]);
     const label = line.replace(".", ",");
     for (const side of ["over", "under"]) {
@@ -1133,6 +1143,7 @@ function candToRecord(c) {
   return { market: "1x2", sel: c.key === "N" ? "X" : c.key };
 }
 function recAttrs(market, sel, label, odd, prob, edge, line = null) {
+  if (!isRecordableOuMarket(market, line)) return "";
   const n = v => (v === null || v === undefined ? "" : v);
   const lineAttr = line === null || line === undefined ? "" : ` data-line="${esc(line)}"`;
   return `data-record="1" data-market="${market}" data-sel="${sel}" data-label="${esc(label)}" data-odd="${n(odd)}" data-prob="${n(prob)}" data-edge="${n(edge)}"${lineAttr}`;
@@ -2231,7 +2242,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
     ${probBar}
     <div class="odds-row2">
       <div class="market-box"><div class="m-title">Over/Under buts</div>
-        ${Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+        ${Object.entries(visibleOuLinesOf(o)).map(([line, odds]) => {
           const label = line.replace(".", ",");
           const change = side => o.change[`ou_${line}_${side}`] ?? (line === "2.5" ? o.change[`ou_${side}`] : 0);
           return `${mline(`Plus de ${label}`, odds.Over, change("Over"), odds.Over && isPreMatchEvent(ev) ? recAttrs("ou", "over", `Plus de ${label} buts`, odds.Over, null, null, line) : null)}
@@ -2447,7 +2458,7 @@ function modelSectionHTML(ev, homeA, awayA) {
     return ` <span class="sub" title="Qualité des données (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — aucune value si les données sont insuffisantes">· Données <b class="${cls}">${level}</b></span>`;
   })();
 
-  const ouRows = o ? Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+  const ouRows = o ? Object.entries(visibleOuLinesOf(o)).map(([line, odds]) => {
     const label = line.replace(".", ",");
     const fairOu = impliedProbs([odds.Over, odds.Under]);
     return ["over", "under"].map(side => {
@@ -2811,6 +2822,11 @@ function openRecordModal(ds) {
     return;
   }
   const line = ds.market === "over25" ? 2.5 : ds.line !== undefined && ds.line !== null ? Number(ds.line) : null;
+  if (!isRecordableOuMarket(ds.market, line)) {
+    recordDraft = null;
+    showToast("Seul Over/Under 2,5 buts peut être enregistré.");
+    return;
+  }
   let prob = num(ds.prob);
   if (prob === null) prob = modelProbFor(ds.market, ds.sel, line);
   const edge = num(ds.edge);
@@ -2848,6 +2864,10 @@ function openRecordModal(ds) {
 async function saveRecordedBet() {
   const d = state.detailData;
   if (!d || !recordDraft) return;
+  if (!isRecordableOuMarket(recordDraft.market, recordDraft.line)) {
+    showToast("Seul Over/Under 2,5 buts peut être enregistré.");
+    return;
+  }
   const odd = num($("#betOddInput").value), stake = num($("#betStakeInput").value);
   if (!odd || odd <= 1 || !stake || stake <= 0) { showToast("Cote et mise invalides"); return; }
   const ev = d.ev;
@@ -3443,7 +3463,7 @@ async function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
   Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML });
