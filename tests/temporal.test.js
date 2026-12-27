@@ -25,6 +25,8 @@ const events = [
 assert.deepEqual(finishedEventsBefore(events, 250).map(ev => ev.id), [1, 2]);
 assert.deepEqual(finishedEventsBefore(events).map(ev => ev.id), [1, 2, 3]);
 assert.deepEqual(finishedEventsBefore(null, 250), []);
+assert.equal(hasSufficientData(null), false);
+assert.equal(hasSufficientData(undefined), false);
 assert.equal(hasSufficientData({ coverage: 0.4, nHome: 10, nAway: 10 }), false);
 assert.equal(hasSufficientData({ coverage: 0.8, nHome: 4, nAway: 10 }), false);
 assert.equal(hasSufficientData({ coverage: 0.5, nHome: 5, nAway: 5 }), true);

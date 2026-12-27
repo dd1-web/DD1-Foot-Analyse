@@ -42,6 +42,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
 - Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
 - Audit local par compétition dans un bloc replié : absents, 1X2, BTTS, Over/Under, historique exploitable selon les règles temporelles et dernière collecte ; les licences restent à valider manuellement.
+- Exclusions automatiques de sécurité : une prédiction sans qualité xG, avec couverture inférieure à 50 % ou avec moins de 5 matchs pour une équipe ne génère aucune opportunité automatique. Les prédictions restent conservées pour le backtest et ne sont pas réécrites.
 
 ## Règle d’interface durable
 
@@ -91,7 +92,7 @@ Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédic
 
 ### Phase 5 — Automatisation globale
 
-Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Un tableau de bord global local est placé provisoirement dans l’onglet Historique, avec les sections réordonnables et leur ordre mémorisé localement. L’alerte d’absence ouvre ce tableau de bord sur le match concerné. Restent à développer le tableau de bord global autonome complet et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
+Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Le tableau de bord global local reste dans l’onglet Historique, avec les sections réordonnables et leur ordre mémorisé localement. L’alerte d’absence ouvre ce tableau de bord sur le match concerné. Les exclusions automatiques des données insuffisantes sont actives pour les opportunités : qualité xG absente, couverture inférieure à 50 % ou historique de moins de 5 matchs pour une équipe bloque la génération automatique, sans supprimer la prédiction du backtest. Restent à développer l’analyse programmée et les exclusions automatiques dans les autres vues, sans modifier l’onglet Historique validé.
 
 ### Phase 6 — Fournisseur payant
 
