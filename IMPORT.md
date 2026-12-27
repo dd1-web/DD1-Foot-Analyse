@@ -41,7 +41,7 @@ Pour chaque match, copie l’exemple dans `predictions`, remplace ses valeurs et
 - `probs`, avec au moins une configuration du modèle contenant des probabilités valides ;
 - `settled: true` et un `finalScore` valide pour un match terminé.
 
-Les configurations reconnues sont `full`, `poisson`, `dixon`, `sansSaison`, `sansPondération` et `avecAbsents`. Une configuration non disponible peut rester `null`.
+Les configurations reconnues sont `full`, `poisson`, `dixon`, `sansSaison`, `sansPondération`, `avecAbsents` et `fenetre20`. Une configuration non disponible peut rester `null`. Pour `fenetre20`, les deux analyses doivent contenir au moins 20 matchs ; la configuration utilise une hypothèse de **65 % de poids pour les 5 derniers matchs**, à valider par backtest.
 
 Exemple de structure des probabilités, en fractions de 1 et non en pourcentages :
 
@@ -61,7 +61,8 @@ Exemple de structure des probabilités, en fractions de 1 et non en pourcentages
   "dixon": null,
   "sansSaison": null,
   "sansPondération": null,
-  "avecAbsents": null
+  "avecAbsents": null,
+  "fenetre20": null
 }
 ```
 

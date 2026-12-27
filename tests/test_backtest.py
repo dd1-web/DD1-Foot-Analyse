@@ -263,11 +263,20 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(stable["autoEvolution"]["status"], "stable")
         self.assertEqual(stable["autoEvolution"]["toConfig"], "avecAbsents")
 
+    def test_fenetre20_can_be_validated_automatically(self):
+        predictions = [self.prediction(day, "fenetre20") for day in range(1, 501)]
+        report = backtest.build_backtest_report(predictions, active_config="full")
+        self.assertEqual(report["test"]["selectedConfig"], "fenetre20")
+        self.assertEqual(report["autoEvolution"]["action"], "activate")
+        self.assertEqual(report["autoEvolution"]["toConfig"], "fenetre20")
+        analysis = {item["key"]: item for item in report["adjustmentAnalysis"]}
+        self.assertEqual(analysis["fenêtre20"]["status"], "ameliore")
+
     def test_adjustment_analysis_compares_each_axes_with_paired_validation(self):
         predictions = [self.prediction(day, "full") for day in range(1, 501)]
         records, _ = backtest.prepare_records(predictions)
         report = backtest.build_backtest_report(predictions)
-        self.assertEqual(len(report["adjustmentAnalysis"]), 4)
+        self.assertEqual(len(report["adjustmentAnalysis"]), 5)
 
         analysis = {item["key"]: item for item in report["adjustmentAnalysis"]}
         self.assertEqual(analysis["saison"]["status"], "ameliore")

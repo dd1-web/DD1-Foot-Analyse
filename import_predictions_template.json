@@ -14,7 +14,7 @@
     "retrievedAt": "2025-12-31T23:00:00Z",
     "settled": true,
     "finalScore": "2–1",
-    "modelVersion": "xg-poisson-1.1-absences",
+    "modelVersion": "xg-poisson-1.2-fenetre20",
     "modelConfig": {
       "activeConfig": "full"
     },
@@ -54,7 +54,8 @@
       "dixon": null,
       "sansSaison": null,
       "sansPondération": null,
-      "avecAbsents": null
+      "avecAbsents": null,
+      "fenetre20": null
     },
     "odds": {
       "source": "SofaScore",

@@ -656,12 +656,12 @@ async function saveBetsData() {
 
 async function activateModelConfig(config) {
   if (!PRED_CONFIGS.includes(config)) return;
-  if (config === "avecAbsents" && !hasValidatedAbsenceModel()) {
-    showToast("Le modèle avec absences doit être validé par le backtest avant activation.");
+  if (modelRequiresValidation(config) && !hasValidatedModelConfig(config)) {
+    showToast("Ce modèle doit être validé par le backtest avant activation.");
     return;
   }
   betsData.settings.activeModelConfig = config;
-  betsData.settings.activeModelValidation = config === "avecAbsents" ? {
+  betsData.settings.activeModelValidation = modelRequiresValidation(config) ? {
     config,
     status: "validated",
     at: new Date().toISOString(),
@@ -679,13 +679,16 @@ async function applyAutomaticEvolution(report) {
   if (decision.status !== "validated" || !["activate", "rollback"].includes(decision.action)) return false;
   const next = decision.toConfig;
   if (!PRED_CONFIGS.includes(next)) return false;
-  if (next === "avecAbsents" && (!Number.isFinite(decision.candidateTestMatches) || decision.candidateTestMatches < MIN_ABSENCE_VALIDATION_MATCHES)) return false;
+  if (modelRequiresValidation(next)) {
+    const minimum = next === "avecAbsents" ? MIN_ABSENCE_VALIDATION_MATCHES : MIN_DEPLOY_TEST;
+    if (!Number.isFinite(decision.candidateTestMatches) || decision.candidateTestMatches < minimum) return false;
+  }
   if (decision.fromConfig !== state.activeModelConfig || next === state.activeModelConfig) return false;
   const previous = state.activeModelConfig;
   const changedAt = new Date().toISOString();
   state.activeModelConfig = next;
   betsData.settings.activeModelConfig = next;
-  betsData.settings.activeModelValidation = next === "avecAbsents" ? {
+  betsData.settings.activeModelValidation = modelRequiresValidation(next) ? {
     config: next,
     status: "validated",
     at: changedAt,
@@ -715,30 +718,35 @@ async function applyAutomaticEvolution(report) {
    serveur + miroir localStorage. ~1 Ko par match consulté. */
 const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
-const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"];
+const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents", "fenetre20"];
 const MIN_ABSENCE_VALIDATION_MATCHES = 150;
 const MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01;
 const MIN_DEPLOY_TEST = 150;
-const MODEL_VERSION = "xg-poisson-1.1-absences";
+const MODEL_VERSION = "xg-poisson-1.2-fenetre20";
 
-function hasValidatedAbsenceModel() {
+function modelRequiresValidation(config) {
+  return config === "avecAbsents" || config === "fenetre20";
+}
+
+function hasValidatedModelConfig(config) {
   const report = state.backtestReport;
   const deployment = report && report.deployment;
-  if (deployment && deployment.status === "validated" && deployment.recommendedConfig === "avecAbsents") return true;
+  if (deployment && deployment.status === "validated" && deployment.recommendedConfig === config) return true;
   const automatic = report && report.autoEvolution;
-  if (automatic && automatic.status === "validated" && automatic.toConfig === "avecAbsents" && automatic.candidateTestMatches >= MIN_ABSENCE_VALIDATION_MATCHES) return true;
+  const minimum = config === "avecAbsents" ? MIN_ABSENCE_VALIDATION_MATCHES : MIN_DEPLOY_TEST;
+  if (automatic && automatic.status === "validated" && automatic.toConfig === config && automatic.candidateTestMatches >= minimum) return true;
   const validation = betsData.settings.activeModelValidation;
-  return !!(validation && validation.config === "avecAbsents" && validation.status === "validated" && validation.at);
+  return !!(validation && validation.config === config && validation.status === "validated" && validation.at);
 }
 
 function activeModelConfig() {
   const config = PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
-  if (config === "avecAbsents" && !hasValidatedAbsenceModel()) return "full";
+  if (modelRequiresValidation(config) && !hasValidatedModelConfig(config)) return "full";
   return config;
 }
 
 function modelConfigLabel(config) {
-  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération", avecAbsents: "avec absents" })[config] || config;
+  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération", avecAbsents: "avec absents", fenetre20: "20 matchs pondérés" })[config] || config;
 }
 
 function modelRecommendation() {
@@ -766,22 +774,44 @@ function markModelNoticeRead(key) {
   safeLSSet("pf_model_notice_seen", key);
 }
 
-function activeModelSettings() {
-  const config = activeModelConfig();
+function modelSettingsForConfig(config) {
   const rho = currentRho();
   if (config === "poisson") return { lambda: { useWeighted: true }, rho: 0 };
   if (config === "dixon") return { lambda: { useWeighted: true }, rho: rho || -0.1 };
   if (config === "sansSaison") return { lambda: { useWeighted: true, seasonWeight: 0 }, rho };
   if (config === "sansPondération") return { lambda: { useWeighted: false }, rho };
   if (config === "avecAbsents") return { lambda: { useWeighted: true }, rho };
+  if (config === "fenetre20") return { lambda: { useWeighted: true, window: 20, recentBoost: true, recentWeight: 0.65 }, rho };
   return { lambda: { useWeighted: true }, rho };
 }
 
+function activeModelSettings() {
+  return modelSettingsForConfig(activeModelConfig());
+}
+
+function analysisForConfig(ev, side, fallback) {
+  if (activeModelConfig() !== "fenetre20" || !ev) return fallback;
+  const d = state.detailData;
+  if (d && d.ev && String(d.ev.id) === String(ev.id)) {
+    const candidate = side === "home" ? d.homeAnalysis20 : d.awayAnalysis20;
+    if (candidate) return candidate;
+  }
+  const team = side === "home" ? ev.homeTeam : ev.awayTeam;
+  if (!team) return fallback;
+  const targetKey = String(ev.startTimestamp);
+  return state.xgByTeam.get(`${team.id}_20_${targetKey}`) || state.xgByTeam.get(`${team.id}_20_current`) || fallback;
+}
+
 function activeModelFor(homeA, awayA, opts = {}) {
-  const settings = activeModelSettings();
+  const config = activeModelConfig();
+  if (config === "fenetre20" && opts.ev) {
+    homeA = analysisForConfig(opts.ev, "home", homeA);
+    awayA = analysisForConfig(opts.ev, "away", awayA);
+  }
+  const settings = modelSettingsForConfig(config);
   const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
   if (!lam) return null;
-  const adjusted = activeModelConfig() === "avecAbsents" ? absenceAdjustLambdas(opts.ev, lam, true) : lam;
+  const adjusted = config === "avecAbsents" ? absenceAdjustLambdas(opts.ev, lam, true) : lam;
   return poissonModel(adjusted.home, adjusted.away, settings.rho);
 }
 
@@ -791,11 +821,12 @@ function modelConfigForRecord() {
   const lambda = settings.lambda;
   return {
     activeConfig: activeModelConfig(),
-    window: 5,
+    window: lambda.window || 5,
     weighted: lambda.useWeighted !== false,
     seasonWeight: lambda.seasonWeight ?? (lambda.useWeighted === false ? 0 : 0.25),
     homeAdv: 1.08,
     recentDecay: 0.85,
+    recentWeight: lambda.recentWeight ?? null,
     opponentStrength: true,
     venueMin: 3,
     dixonRho: settings.rho,
@@ -921,6 +952,9 @@ async function predictionProbsFor(d) {
   if (!lamFull) return null;
   const lamNoSeason = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true, seasonWeight: 0 });
   const lamSimple = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: false });
+  const lam20 = d.homeAnalysis20 && d.awayAnalysis20
+    ? lambdasFor(d.homeAnalysis20, d.awayAnalysis20, { useWeighted: true, window: 20, recentBoost: true, recentWeight: 0.65 })
+    : null;
   const absenceModel = await prepareAbsenceModel(d.ev);
   const absenceLam = absenceModel && absenceModel.status === "validated" ? absenceAdjustLambdas(d.ev, lamFull, true) : null;
   return {
@@ -930,6 +964,7 @@ async function predictionProbsFor(d) {
     sansSaison: lamNoSeason ? pickAll(poissonModel(lamNoSeason.home, lamNoSeason.away, rhoActif)) : null,
     sansPondération: lamSimple ? pickAll(poissonModel(lamSimple.home, lamSimple.away, rhoActif)) : null,
     avecAbsents: absenceLam ? pickAll(poissonModel(absenceLam.home, absenceLam.away, rhoActif)) : null,
+    fenetre20: lam20 ? pickAll(poissonModel(lam20.home, lam20.away, rhoActif)) : null,
   };
 }
 
@@ -2990,6 +3025,17 @@ function oddsSectionHTML(ev, homeA, awayA) {
   </section>`;
 }
 
+function recentWeightedAverage(analysis, key, count = 5) {
+  const rows = analysis && Array.isArray(analysis.rows) ? analysis.rows.slice(0, count) : [];
+  const pairs = rows.map((row, index) => ({
+    value: row && row[key],
+    weight: Math.pow(0.85, index) * (row && row.oppStrength != null ? row.oppStrength : 1),
+  })).filter(item => Number.isFinite(item.value) && Number.isFinite(item.weight) && item.weight > 0);
+  if (!pairs.length) return null;
+  const totalWeight = pairs.reduce((sum, item) => sum + item.weight, 0);
+  return pairs.reduce((sum, item) => sum + item.value * item.weight, 0) / totalWeight;
+}
+
 function lambdasFor(homeA, awayA, opts = {}) {
   /* opts.useWeighted : moyennes pondérées (récent > ancien)
      opts.homeAdv : multiplicateur d'avantage domicile (défaut 1.08 ≈ +8 %)
@@ -2997,6 +3043,10 @@ function lambdasFor(homeA, awayA, opts = {}) {
        (défaut 0.25 quand useWeighted ; hypothèse §5 CdC à valider par backtesting).
        Mis à 0 pour désactiver le blend saisonnier. */
   if (!homeA || !awayA) return null;
+  if (opts.window === 20 && (
+    !Array.isArray(homeA.rows) || !Array.isArray(awayA.rows)
+    || homeA.rows.length < 20 || awayA.rows.length < 20
+  )) return null;
   const useW = !!opts.useWeighted;
   let hAtt = useW && homeA.wAvgXgf != null ? homeA.wAvgXgf : homeA.avgXgf;
   let hDef = useW && homeA.wAvgXga != null ? homeA.wAvgXga : homeA.avgXga;
@@ -3021,6 +3071,18 @@ function lambdasFor(homeA, awayA, opts = {}) {
     if (awayA.seasonWAvgXgf != null) aAtt = (1 - seasonWeight) * aAtt + seasonWeight * awayA.seasonWAvgXgf;
     if (awayA.seasonWAvgXga != null) aDef = (1 - seasonWeight) * aDef + seasonWeight * awayA.seasonWAvgXga;
   }
+  if (opts.recentBoost) {
+    const recentWeight = Math.min(1, Math.max(0, opts.recentWeight ?? 0.65));
+    const boost = (analysis, key, base) => {
+      if (base == null) return base;
+      const recent = recentWeightedAverage(analysis, key, 5);
+      return recent == null ? base : (1 - recentWeight) * base + recentWeight * recent;
+    };
+    hAtt = boost(homeA, "xgf", hAtt);
+    hDef = boost(homeA, "xga", hDef);
+    aAtt = boost(awayA, "xgf", aAtt);
+    aDef = boost(awayA, "xga", aDef);
+  }
   if (hAtt == null || hDef == null || aAtt == null || aDef == null) return null;
   const clamp = v => Math.min(3.6, Math.max(0.15, v));
   const homeAdv = opts.homeAdv != null ? opts.homeAdv : 1.08;
@@ -3031,10 +3093,11 @@ function lambdasFor(homeA, awayA, opts = {}) {
 }
 
 function buildOneModel(ev, homeA, awayA, label, opts) {
-  const settings = activeModelSettings();
+  const config = opts.config || activeModelConfig();
+  const settings = modelSettingsForConfig(config);
   const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
   if (!lam) return null;
-  const adjustedLam = activeModelConfig() === "avecAbsents" ? absenceAdjustLambdas(ev, lam, true) : lam;
+  const adjustedLam = config === "avecAbsents" ? absenceAdjustLambdas(ev, lam, true) : lam;
   const model = poissonModel(adjustedLam.home, adjustedLam.away, settings.rho);
   const coverage = Math.min(
     homeA ? (homeA.xgCoverage || 0) / Math.max(1, homeA.n || homeA.rows.length) : 0,
@@ -3054,12 +3117,21 @@ function modelSectionHTML(ev, homeA, awayA) {
   const h20 = d.homeAnalysis20 || null;
   const a20 = d.awayAnalysis20 || null;
 
-  const m5 = buildOneModel(ev, h5, a5, "5 matchs", { useWeighted: true, homeAdv: 1.08 });
-  const m10 = buildOneModel(ev, h10, a10, "10 matchs", { useWeighted: true, homeAdv: 1.08 });
-  const m20 = buildOneModel(ev, h20, a20, "20 matchs", { useWeighted: true, homeAdv: 1.08 });
+  const activeConfig = activeModelConfig();
+  const displayConfig = activeConfig === "fenetre20" ? "full" : activeConfig;
+  const m5 = buildOneModel(ev, h5, a5, "5 matchs", { useWeighted: true, homeAdv: 1.08, config: displayConfig });
+  const m10 = buildOneModel(ev, h10, a10, "10 matchs", { useWeighted: true, homeAdv: 1.08, config: displayConfig });
+  const m20 = activeConfig === "fenetre20" ? null : buildOneModel(ev, h20, a20, "20 matchs", { useWeighted: true, homeAdv: 1.08, config: displayConfig });
+  const mWeighted20 = activeConfig === "fenetre20"
+    ? buildOneModel(ev, h20, a20, "20 matchs pondérés", { useWeighted: true, homeAdv: 1.08, config: "fenetre20" })
+    : null;
+  if (activeConfig === "fenetre20" && !mWeighted20) {
+    return `<section class="section" data-model-box><h3>Modèle xG</h3>
+      <div class="err">Données xG ou historique de 20 matchs insuffisant pour la configuration 20 matchs pondérés.</div></section>`;
+  }
 
-  const models = [m5, m10, m20].filter(Boolean);
-  const primary = models[0] || null;
+  const models = activeConfig === "fenetre20" ? [m5, m10, mWeighted20].filter(Boolean) : [m5, m10, m20].filter(Boolean);
+  const primary = activeConfig === "fenetre20" ? mWeighted20 : models[0] || null;
   const primaryQuality = primary ? { coverage: primary.coverage, nHome: primary.nHome, nAway: primary.nAway } : null;
   if (!models.length) {
     return `<section class="section" data-model-box><h3>Modèle de probabilités</h3>
@@ -3155,9 +3227,8 @@ function modelSectionHTML(ev, homeA, awayA) {
     lambdaChips.push(`<span class="lambda-chip${muted}">${m.label.replace(" matchs", "")} · ${esc(ev.awayTeam.shortName || ev.awayTeam.name)} λ <b>${m.lam.away.toFixed(2)}</b></span>`);
   }
 
-  const activeConfig = activeModelConfig();
   const activeLabel = modelConfigLabel(activeConfig);
-  const weightingNote = activeConfig === "sansPondération" ? "moyennes non pondérées" : "pondération des matchs récents et force des adversaires";
+  const weightingNote = activeConfig === "fenetre20" ? "20 matchs avec un poids renforcé pour les 5 derniers" : activeConfig === "sansPondération" ? "moyennes non pondérées" : "pondération des matchs récents et force des adversaires";
   const seasonNote = activeConfig === "sansSaison" ? "blend saisonnier désactivé" : "blend avec la référence saison en cours (25 %)";
   const rhoNote = activeConfig === "poisson" ? "Poisson sans Dixon-Coles" : activeConfig === "dixon" ? `Dixon-Coles ρ = ${currentRho() || -0.1}` : currentRho() ? `Dixon-Coles ρ = ${currentRho()}` : "Poisson/Dixon-Coles selon les réglages";
   const recommended = modelRecommendation();
@@ -3170,7 +3241,7 @@ function modelSectionHTML(ev, homeA, awayA) {
   const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
   const sub = `Fenêtres ${hasMulti ? winLabels : primary.label}`;
 
-  const covParts = models.map(m => `${m.label.replace(" matchs", "")} matchs : ${covLabel(m)}`);
+  const covParts = models.map(m => `${m.label} : ${covLabel(m)}`);
 
   /* Badge de confiance (§14 CdC) : synthétique, basé sur la couverture xG et la
      taille d'échantillon du modèle principal. Une value avec confiance faible
@@ -4380,7 +4451,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
