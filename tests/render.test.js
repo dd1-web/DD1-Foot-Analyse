@@ -110,6 +110,10 @@ try {
       byCompetition: { 17: { name: "Premier League", count: 2, model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.3 } } },
       byBookmaker: { winamax_fr: { model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.25 } } },
     },
+    adjustmentAnalysis: [
+      { key: "saison", label: "Saison", matches: 150, deltaBrier: 0.02, deltaLogLoss: 0.01, status: "ameliore", reason: "Gain Brier confirmé." },
+      { key: "absences", label: "Absents", matches: 20, deltaBrier: null, deltaLogLoss: null, status: "indetermine", reason: "Pas assez de matchs." },
+    ],
     coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, withComposition: 4, withAbsences: 2, with1X2: 6, withBtts: 5, withOverUnder: 4, exploitable: 6, historicalStatus: "exploitable", lastCollectedAt: "2026-01-07T00:00:00+00:00", snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
   assert(backtestHtml.includes("Premier League"));
@@ -136,6 +140,12 @@ try {
   assert(backtestHtml.includes("IC95 Brier"));
   assert(backtestHtml.includes("Calibration du modèle"));
   assert(backtestHtml.includes("Ablations hors échantillon"));
+  assert(backtestHtml.includes("Validation des ajustements"));
+  assert(backtestHtml.includes("Saison"));
+  assert(backtestHtml.includes("aide"));
+  assert(backtestHtml.includes("Absents"));
+  assert(backtestHtml.includes("données insuffisantes"));
+  assert(backtestHtml.includes("0,0200") || backtestHtml.includes("0.0200"));
   assert(backtestHtml.includes("Test par compétition"));
   assert(backtestHtml.includes("Cotes par bookmaker"));
   assert(backtestHtml.includes("winamax_fr"));
@@ -147,6 +157,7 @@ try {
   assert(insufficientHtml.includes("Premier League"));
   assert(insufficientHtml.includes("Audit des prédictions"));
   assert(insufficientHtml.includes("Exporter pour analyse externe"));
+  assert(!insufficientHtml.includes("Validation des ajustements"));
   assert(!insufficientHtml.includes("<details open"));
   const dashboardKickoff = (Date.now() + 86400000) / 1000;
   const dashboardPrediction = {

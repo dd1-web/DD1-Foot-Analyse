@@ -723,6 +723,57 @@ def coverage_report(predictions, competitions, snapshots=None):
     return {"competitions": result, "unmapped": unmapped, "unmappedSnapshots": unmapped_snapshots}
 
 
+ADJUSTMENT_COMPARISONS = [
+    ("saison", "Saison", "full", "sansSaison"),
+    ("pondération", "Pondération", "full", "sansPondération"),
+    ("dixon", "Dixon-Coles", "dixon", "poisson"),
+    ("absences", "Absents", "avecAbsents", "full"),
+]
+
+
+def _adjustment_comparison(test, key, label, with_config, without_config):
+    matches = complete_pair_match_count(test, with_config, without_config)
+    with_metrics, without_metrics = paired_metric(test, with_config, without_config, issues=BASE_ISSUES)
+    has_metrics = bool(with_metrics["n"] and without_metrics["n"])
+    delta_brier = without_metrics["brier"] - with_metrics["brier"] if has_metrics else None
+    delta_log_loss = without_metrics["logLoss"] - with_metrics["logLoss"] if has_metrics else None
+    improved = bool(
+        has_metrics
+        and delta_brier >= MIN_DEPLOY_BRIER_IMPROVEMENT
+        and with_metrics["logLoss"] <= without_metrics["logLoss"]
+    )
+    sufficient = matches >= MIN_DEPLOY_TEST and has_metrics
+    status = "indetermine" if not sufficient else "ameliore" if improved else "non_retenu"
+    return {
+        "key": key,
+        "label": label,
+        "withConfig": with_config,
+        "withoutConfig": without_config,
+        "matches": matches,
+        "with": with_metrics,
+        "without": without_metrics,
+        "deltaBrier": delta_brier,
+        "deltaLogLoss": delta_log_loss,
+        "status": status,
+        "reason": (
+            "Gain Brier confirmé et Log Loss non dégradé."
+            if status == "ameliore" else
+            "Pas assez de matchs avec probabilités complètes pour conclure."
+            if status == "indetermine" else
+            "Gain Brier insuffisant ou Log Loss dégradé."
+        ),
+    }
+
+
+def adjustment_analysis(test):
+    if not test:
+        return []
+    return [
+        _adjustment_comparison(test, key, label, with_config, without_config)
+        for key, label, with_config, without_config in ADJUSTMENT_COMPARISONS
+    ]
+
+
 def build_backtest_report(predictions, competitions=None, snapshots=None, active_config="full"):
     records, invalid = prepare_records(predictions)
     prediction_audit = audit_predictions(predictions)
@@ -738,6 +789,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
             "coverage": coverage,
             "deployment": deployment,
             "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
+            "adjustmentAnalysis": adjustment_analysis([]),
         }
     test_count = max(1, round(len(records) * 0.3))
     test_count = min(test_count, len(records) - 2)
@@ -759,6 +811,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
             "coverage": coverage,
             "deployment": deployment,
             "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
+            "adjustmentAnalysis": adjustment_analysis([]),
         }
     selected = min(selection, key=lambda config: (selection[config]["brier"], selection[config]["logLoss"], CONFIGS.index(config)))
     issues = set()
@@ -812,6 +865,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
         "uncertaintyMethod": "IC95 approximatifs pour les pertes ; intervalle de Wilson pour le taux observé",
         "deployment": deployment,
         "autoEvolution": auto_evolution,
+        "adjustmentAnalysis": adjustment_analysis(test),
         "validPredictions": len(records),
         "invalidPredictions": invalid,
         "predictionAudit": prediction_audit,
