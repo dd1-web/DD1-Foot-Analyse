@@ -27,6 +27,7 @@ jobs:
         run: |
           python3 -m py_compile server.py
           python3 -m json.tool competitions.json >/dev/null
+          python3 -m json.tool import_predictions_template.json >/dev/null
           node --check app.js
           node --check sw.js
           bash -n install.sh

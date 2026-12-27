@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -95,7 +96,9 @@ BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
 SNAPSHOT_FILE = DATA_DIR / "odds_snapshots.jsonl"
 SNAPSHOT_MAX_BYTES = 40 * 1024 * 1024
-DATA_BUDGET_BYTES = 70 * 1024 * 1024
+DATA_BUDGET_BYTES = int(os.environ.get("DD1_DATA_BUDGET_BYTES", 70 * 1024 * 1024))
+PREDICTIONS_IMPORT_MAX_BYTES = int(os.environ.get("DD1_IMPORT_MAX_BYTES", 200 * 1024 * 1024))
+PREDICTIONS_LOCK = threading.Lock()
 LEAGUE_IDS = ([int(c["tid"]) for c in COMPETITIONS_CONFIG if c.get("enabled", True)]
               if COMPETITIONS_CONFIG is not None else [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015])
 POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
@@ -954,6 +957,76 @@ def predictions_to_csv(data):
     return out.getvalue()
 
 
+def validate_prediction_import(record):
+    if not isinstance(record, dict):
+        raise ValueError("chaque prédiction doit être un objet JSON")
+    if record.get("eventId") is None or not str(record.get("eventId")).strip():
+        raise ValueError("eventId est obligatoire")
+    kickoff_value = record.get("kickoff") or record.get("eventTime")
+    consulted_value = record.get("consultedAt") or record.get("recordedAt")
+    try:
+        kickoff = backtest.parse_timestamp(kickoff_value)
+        consulted = backtest.parse_timestamp(consulted_value)
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
+        raise ValueError("horodatage invalide") from exc
+    if kickoff is None:
+        raise ValueError("kickoff est obligatoire et doit être valide")
+    if consulted is None:
+        raise ValueError("consultedAt ou recordedAt est obligatoire")
+    if consulted >= kickoff:
+        raise ValueError("la consultation doit être antérieure au coup d’envoi")
+    if record.get("settled") and backtest.parse_score(record.get("finalScore")) is None:
+        raise ValueError("finalScore est obligatoire et doit être valide pour un match réglé")
+    probs = record.get("probs")
+    def valid_probability_tree(value):
+        if value is None:
+            return True
+        if isinstance(value, dict):
+            return all(valid_probability_tree(item) for item in value.values())
+        if isinstance(value, bool):
+            return False
+        if isinstance(value, (int, float)):
+            return backtest.valid_probability(value)
+        return False
+    try:
+        has_probabilities = valid_probability_tree(probs) and any(
+            backtest.issues_for_probs(probs.get(config)) for config in backtest.CONFIGS
+        )
+    except (TypeError, AttributeError):
+        has_probabilities = False
+    if not has_probabilities:
+        raise ValueError("probs doit contenir au moins une configuration avec probabilités valides")
+    clean = dict(record)
+    clean["kickoff"] = record.get("kickoff", record.get("eventTime"))
+    clean["consultedAt"] = consulted_value
+    return clean
+
+
+def merge_prediction_import(existing, incoming):
+    merged = list(existing)
+    seen = {
+        str(item.get("eventId")) for item in existing
+        if isinstance(item, dict) and item.get("eventId") is not None
+    }
+    stats = {"imported": 0, "duplicates": 0, "invalid": 0, "errors": []}
+    for index, record in enumerate(incoming):
+        event_id = record.get("eventId") if isinstance(record, dict) else None
+        try:
+            clean = validate_prediction_import(record)
+            key = str(clean["eventId"])
+            if key in seen:
+                stats["duplicates"] += 1
+                continue
+            seen.add(key)
+            merged.append(clean)
+            stats["imported"] += 1
+        except (TypeError, ValueError, OverflowError, OSError, AttributeError) as exc:
+            stats["invalid"] += 1
+            if len(stats["errors"]) < 50:
+                stats["errors"].append({"index": index, "eventId": event_id, "reason": str(exc)})
+    return merged, stats
+
+
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
@@ -988,6 +1061,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/bets":
             self.handle_bets_post()
+        elif path == "/api/predictions/import":
+            self.handle_predictions_import()
         elif path == "/api/predictions":
             self.handle_predictions_post()
         elif path == "/api/odds-config":
@@ -1082,14 +1157,49 @@ class Handler(SimpleHTTPRequestHandler):
     def handle_predictions_post(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > PREDICTIONS_IMPORT_MAX_BYTES:
+                raise ValueError("taille de requête invalide")
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
             if not isinstance(data, dict) or not isinstance(data.get("predictions"), list):
                 raise ValueError("format invalide")
-            clean = {"predictions": data["predictions"][:20000]}
-            tmp = PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".tmp")
-            tmp.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, PREDICTIONS_FILE)
+            clean = {"predictions": data["predictions"]}
+            with PREDICTIONS_LOCK:
+                tmp = PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".tmp")
+                tmp.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, PREDICTIONS_FILE)
             self._send(200, "application/json", json.dumps({"ok": True, "count": len(clean["predictions"])}).encode("utf-8"))
+        except Exception as e:
+            self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
+
+    def handle_predictions_import(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > PREDICTIONS_IMPORT_MAX_BYTES:
+                self._send(413, "application/json", json.dumps({"error": "fichier trop volumineux"}).encode("utf-8"))
+                return
+            if length <= 0:
+                raise ValueError("fichier vide")
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("predictions"), list):
+                raise ValueError("format invalide : predictions doit être une liste")
+            with PREDICTIONS_LOCK:
+                try:
+                    existing_data = json.loads(PREDICTIONS_FILE.read_text(encoding="utf-8"))
+                    if not isinstance(existing_data, dict) or not isinstance(existing_data.get("predictions"), list):
+                        raise ValueError("fichier predictions existant invalide")
+                    existing = existing_data["predictions"]
+                except FileNotFoundError:
+                    existing = []
+                merged, stats = merge_prediction_import(existing, data["predictions"])
+                if stats["imported"]:
+                    if PREDICTIONS_FILE.exists():
+                        shutil.copy2(PREDICTIONS_FILE, PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".bak"))
+                    tmp = PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".tmp")
+                    tmp.write_text(json.dumps({"predictions": merged}, ensure_ascii=False), encoding="utf-8")
+                    os.replace(tmp, PREDICTIONS_FILE)
+            self._send(200, "application/json", json.dumps({
+                "ok": True, **stats, "count": len(merged),
+            }, ensure_ascii=False).encode("utf-8"))
         except Exception as e:
             self._send(400, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
 

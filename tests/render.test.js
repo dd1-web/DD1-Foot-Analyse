@@ -196,6 +196,13 @@ try {
   assert.equal(pf.dashboardOpportunities([lateDashboardPrediction]).length, 0);
   const lateConsultationPrediction = { ...dashboardPrediction, consultedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() };
   assert.equal(pf.dashboardOpportunities([lateConsultationPrediction]).length, 0);
+  const modelImportHtml = pf.modelImportSectionHTML();
+  assert(modelImportHtml.includes("Collecte et import de données"));
+  assert(modelImportHtml.includes("import_predictions_template.json"));
+  assert(modelImportHtml.includes("IMPORT.md"));
+  assert(modelImportHtml.includes("score brut seul"));
+  assert(!modelImportHtml.includes("<details open"));
+  assert.deepEqual(pf.betsSectionIdsForTab("model"), ["betsModelSection", "modelImportSection", "backtestSection"]);
   assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection", "exportsSection"]);
   assert(!pf.betsSectionIdsForTab("history").includes("betsBankrollSection"));
   assert.deepEqual(pf.betsSectionIdsForTab("bankroll"), ["betsBankrollSection", "betsOddsConfigSection"]);

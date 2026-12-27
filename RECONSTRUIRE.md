@@ -342,6 +342,11 @@ nouvelle entrée conserve `consultedAt`/`recordedAt`, `kickoff`, `modelVersion`,
 `modelConfig`, `dataSources`, `dataQuality` et l'instantané `odds` avec ses dates de
 relevé et d'observation. Les analyses rétrospectives ne créent pas de prédiction.
 
+L’onglet **Modèle → Collecte et import de données** fournit [`IMPORT.md`](IMPORT.md) et
+[`import_predictions_template.json`](import_predictions_template.json) pour préparer un import
+manuel, y compris de matchs déjà settled. L’import fusionne par `eventId`, refuse les dates
+post-coup d’envoi et conserve une sauvegarde locale ; il ne lance aucune collecte automatique.
+
 ### Export CSV (`GET /api/bets/export.csv`)
 BOM UTF-8, séparateur `;`, décimales à la française (`2,15`), tri par `createdAt`.
 Colonnes (21) : `date_heure_pari` (Europe/Paris, repli règle CET/CEST si pas de tzdata),
