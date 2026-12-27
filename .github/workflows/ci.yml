@@ -26,6 +26,7 @@ jobs:
       - name: Syntax checks
         run: |
           python3 -m py_compile server.py
+          python3 -m json.tool competitions.json >/dev/null
           node --check app.js
           node --check sw.js
           bash -n install.sh
@@ -34,5 +35,6 @@ jobs:
         run: |
           node tests/fetch_json.test.js
           node tests/temporal.test.js
+          node tests/competitions.test.js
       - name: Server regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'

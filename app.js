@@ -27,6 +27,22 @@ const COMPETITIONS = [
   { tid: 17015, name: "Ligue Conférence",          short: "UECL", country: "Europe",     color: "#34d399" },
 ];
 
+async function loadCompetitionsConfig() {
+  try {
+    const r = await fetch("competitions.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    const list = Array.isArray(data) ? data : data && data.competitions;
+    if (!Array.isArray(list)) return;
+    const valid = list.filter(c => c && Number.isFinite(Number(c.tid)) && Number(c.tid) > 0 && c.name);
+    if (!valid.length) return;
+    const clean = valid.filter(c => c.enabled !== false).map(c => ({ ...c, tid: Number(c.tid) }));
+    COMPETITIONS.splice(0, COMPETITIONS.length, ...clean);
+    state.compMeta.clear();
+    COMPETITIONS.forEach(c => state.compMeta.set(c.tid, c));
+  } catch (_) {}
+}
+
 const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, les 2 autres par slide horizontal
 const CACHE_PREFIX = "pf_v1_";
 const REFRESH_INTERVAL = 10 * 60e3;
@@ -950,6 +966,15 @@ async function loadCompetitionFixtures(comp, bypass = false) {
 
 async function loadAllFixtures(bypass = false) {
   state.fixturesState = "loading";
+  if (!COMPETITIONS.length) {
+    state.fixturesState = "loaded";
+    state.compEvents.clear();
+    setStatus("Aucune compétition activée dans competitions.json.");
+    renderDayTabs();
+    renderLeagueChips();
+    renderList();
+    return;
+  }
   setStatus(`Chargement des matchs des ${DAY_COUNT} prochains jours…`);
   const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c, bypass)));
   const failures = results.filter(r => r.status === "rejected").length;
@@ -2982,7 +3007,8 @@ async function clearOddsApiKey() {
 }
 
 /* ================= Événements globaux ================= */
-function init() {
+async function init() {
+  await loadCompetitionsConfig();
   if ("serviceWorker" in navigator && (location.protocol === "http:" || location.protocol === "https:")) {
     /* Enregistrement du SW avec updateViaCache: none + reg.update() forcé à
        chaque chargement : le navigateur re-vérifie sw.js à chaque visite et
@@ -3077,7 +3103,7 @@ function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig };
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

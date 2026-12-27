@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import tempfile
 import time
@@ -97,6 +98,18 @@ class ServerBackoffTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, b'{"ok":true}')
         self.assertNotIn(key, self.server._UPSTREAM_BACKOFF)
+
+    def test_competitions_config_is_shared(self):
+        config = json.loads((ROOT / "competitions.json").read_text(encoding="utf-8"))
+        ids = [int(c["tid"]) for c in config]
+        self.assertEqual(len(ids), len(set(ids)))
+        enabled = [int(c["tid"]) for c in config if c.get("enabled", True)]
+        self.assertEqual(self.server.LEAGUE_IDS, enabled)
+        for competition in config:
+            tid = int(competition["tid"])
+            self.assertTrue(competition["name"])
+            self.assertEqual(self.server.SOFA_TO_ODDS_SPORT[tid], competition["oddsSport"])
+            self.assertEqual(self.server.KAMBI_PATHS[tid], competition["kambiPath"])
 
     def test_odds_payload_metadata(self):
         payload = self.server.build_odds_payload("Home", "Away", "", None)

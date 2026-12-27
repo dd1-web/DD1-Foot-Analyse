@@ -50,6 +50,11 @@ Un simple toucher lance l'app et ouvre le navigateur.
 La clé API The Odds API (pour le comparateur multi-books) se configure dans
 l'app : **Mes paris → Comparateur de cotes**.
 
+Les compétitions suivies sont configurées dans [`competitions.json`](competitions.json) :
+modifier `enabled` à `false` pour en retirer une, puis redémarrer le serveur. Le fichier est
+partagé par le client et le backend ; la matrice des sources et licences est dans
+[`DATA_SOURCES.md`](DATA_SOURCES.md).
+
 ## Données
 
 - Vos paris sont sauvegardés dans `historique_bets.json` (dossier de l'app)

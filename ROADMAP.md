@@ -21,12 +21,13 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les cotes SofaScore ont une date de relevé ; le comparateur The Odds API expose sa date d'observation.
 - Les valeurs sont masquées lorsque la couverture xG ou les échantillons sont insuffisants.
 - Les textes contredisant le modèle ou les délais de collecte sont corrigés.
+- Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
 
 ## Matrice des critères du MVP
 
 | Critère du cahier des charges | État actuel | Travail restant |
 |---|---|---|
-| Compétitions couvertes explicitement listées | Partiel : 12 compétitions codées en dur | Rendre la liste configurable et documenter la couverture réelle |
+| Compétitions couvertes explicitement listées | Implémenté : `competitions.json` partagé client/serveur, avec activation/désactivation | Documenter et mesurer la couverture réelle par compétition |
 | Source et horodatage de chaque donnée | Partiel : métadonnées ajoutées aux nouvelles prédictions et cotes | Conserver les données brutes avec `retrieved_at`, `event_time` et version de métrique |
 | Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
@@ -37,13 +38,13 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
 | Backtest chronologique | Non implémenté | Construire une validation train/test chronologique sans fuite temporelle |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
-| Couverture et licences documentées | Cahier des charges importé | Produire la matrice sources/compétitions/licences de la phase 0 |
+| Couverture et licences documentées | Partiel : matrice initiale dans `DATA_SOURCES.md` | Mesurer les champs/couvertures et valider les licences avant publication |
 
 ## Prochaines phases de la roadmap
 
 ### Phase 0 — Audit des données
 
-Produire la matrice des sources, compétitions, champs disponibles, horodatages et licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
+La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. Reste à mesurer les champs et historiques par compétition et à valider les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
 
 ### Phase 1 — Prototype statistique gratuit
 

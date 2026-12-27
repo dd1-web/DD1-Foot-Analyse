@@ -42,6 +42,29 @@ UPSTREAM = "https://www.sofascore.com"
 # touche pas ce dossier. Les paris ne sont supprimés que sur action explicite
 # de l'utilisateur. Surchargeable via la variable d'environnement DD1_DATA_DIR.
 APP_DIR = Path(__file__).resolve().parent
+COMPETITIONS_FILE = APP_DIR / "competitions.json"
+
+
+def load_competitions_config():
+    try:
+        data = json.loads(COMPETITIONS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return None
+        clean = []
+        for competition in data:
+            if not isinstance(competition, dict) or not competition.get("name"):
+                continue
+            try:
+                tid = int(competition["tid"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            clean.append({**competition, "tid": tid})
+        return clean
+    except Exception:
+        return None
+
+
+COMPETITIONS_CONFIG = load_competitions_config()
 DATA_DIR = Path(os.environ.get("DD1_DATA_DIR") or (Path.home() / ".dd1-data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -70,7 +93,8 @@ BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
 SNAPSHOT_FILE = DATA_DIR / "odds_snapshots.jsonl"
-LEAGUE_IDS = [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015]
+LEAGUE_IDS = ([int(c["tid"]) for c in COMPETITIONS_CONFIG if c.get("enabled", True)]
+              if COMPETITIONS_CONFIG is not None else [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015])
 POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
 POLL_HORIZON = 48 * 3600     # matchs dans les prochaines 48 h
 SNAP_LOCK = threading.Lock()
@@ -382,6 +406,9 @@ KAMBI_PATHS = {
     679: "football/europa_league",
     17015: "football/conference_league",
 }
+if COMPETITIONS_CONFIG:
+    SOFA_TO_ODDS_SPORT = {int(c["tid"]): c["oddsSport"] for c in COMPETITIONS_CONFIG if c.get("oddsSport")}
+    KAMBI_PATHS = {int(c["tid"]): c["kambiPath"] for c in COMPETITIONS_CONFIG if c.get("kambiPath")}
 _KAMBI_CACHE = {}            # chemin -> (ts, liste parsée)
 _POLY_CACHE = {}             # (date_min, date_max) -> (ts, événements bulk Gamma)
 

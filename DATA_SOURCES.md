@@ -1,0 +1,48 @@
+# Audit des sources de données — phase 0
+
+Audit initial à partir du [`cahier des charges`](CAHIER_DES_CHARGES.md). Les mappings sont configurés dans [`competitions.json`](competitions.json). La présence d’un mapping ne prouve pas la couverture effective : les champs, les historiques et les droits doivent être vérifiés avant publication ou monétisation.
+
+## Compétitions configurées
+
+| TID SofaScore | Compétition | The Odds API | Kambi / Unibet | Audit de couverture |
+|---:|---|---|---|---|
+| 17 | Premier League | `soccer_epl` | `football/england/premier_league` | À mesurer |
+| 8 | LaLiga | `soccer_spain_la_liga` | `football/spain/la_liga` | À mesurer |
+| 35 | Bundesliga | `soccer_germany_bundesliga` | `football/germany/bundesliga` | À mesurer |
+| 23 | Serie A | `soccer_italy_serie_a` | `football/italy/serie_a` | À mesurer |
+| 34 | Ligue 1 | `soccer_france_ligue_one` | `football/france/ligue_1` | À mesurer |
+| 37 | Eredivisie | `soccer_netherlands_eredivisie` | `football/netherlands/eredivisie` | À mesurer |
+| 18 | Championship | `soccer_efl_champ` | `football/england/the_championship` | À mesurer |
+| 238 | Liga Portugal | `soccer_portugal_primeira_liga` | `football/portugal/primeira_liga` | À mesurer |
+| 52 | Süper Lig | `soccer_turkey_super_league` | `football/turkey/super_lig` | À mesurer |
+| 7 | Ligue des Champions | `soccer_uefa_champs_league` | `football/champions_league` | À mesurer |
+| 679 | Ligue Europa | `soccer_uefa_europa_league` | `football/europa_league` | À mesurer |
+| 17015 | Ligue Conférence | `soccer_uefa_europa_conference_league` | `football/conference_league` | À mesurer |
+
+Pour chaque compétition, l’audit doit renseigner : nombre de matchs couverts, présence des xG/xGA, compositions, absences, cotes 1X2/BTTS, lignes Over/Under disponibles, historique exploitable et date de dernière collecte.
+
+## Sources actuellement intégrées
+
+| Source | Usage actuel | Horodatage / traçabilité | Licence et action requise |
+|---|---|---|---|
+| SofaScore | Matchs, statistiques xG, compositions, cotes via relais | Événements et cache client ; nouvelles prédictions avec sources et dates | API publique consultée, mais conditions de redistribution et de stockage à vérifier |
+| The Odds API | Cotes multi-bookmakers avec clé serveur | `last_update` des bookmakers et `observed_at` de la réponse | Quota, clé et conditions d’utilisation à vérifier avant diffusion |
+| Unibet / Kambi | Cotes backend via Kambi | Mapping configuré ; horodatage complet à compléter | Conditions d’accès automatisé et de redistribution à vérifier |
+| Polymarket | Probabilités de marché backend | Réponses et événements à horodater de façon homogénéisée | Conditions Gamma et redistribution à vérifier |
+| Open-Meteo | Météo indicative | Prévisions et coordonnées du stade | Conditions d’utilisation et attribution à vérifier |
+
+## Sources envisagées, non intégrées
+
+| Source | Décision phase 0 |
+|---|---|
+| StatsBomb Open Data | Évaluer les fichiers et l’attribution ; couverture partielle, pas de flux live complet |
+| Football-Data.co.uk | Ne pas intégrer pour un produit public/commercial sans autorisation adaptée ; le cahier des charges signale des restrictions d’usage |
+| Understat | Explorer manuellement sans supposer que le scraping ou la redistribution est autorisé |
+| TheStatsAPI | Option payante à évaluer uniquement après preuve d’amélioration et validation des droits |
+
+## Règles de conservation et de validation
+
+- Conserver les données brutes avec `source`, `retrieved_at`, `event_time`, `competition_id`, `match_id` et la version de la métrique.
+- Séparer les données pré-match et post-match et interdire leur mélange dans un backtest.
+- Mesurer la couverture réelle par compétition avant d’annoncer une couverture européenne homogène.
+- Ne pas intégrer une source gratuite sans avoir vérifié ses licences, quotas et droits de redistribution.
