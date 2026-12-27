@@ -70,6 +70,18 @@ const state = {
   xgByTeam: new Map(),         // teamId_window_target -> analyse complète (mémoire)
   xgAllByTeam: new Map(),      // teamId_target -> rows antérieures à la date de référence
   missingByEvent: new Map(),   // eventId -> {count, names} absents certains (mémoire)
+  missingByEventAt: new Map(),
+  absenceImpactByEvent: new Map(),
+  absenceImpactLoading: new Map(),
+  playerImpactByPlayer: new Map(),
+  playerEventsByPlayer: new Map(),
+  playerEventsAt: new Map(),
+  playerWoyByPlayer: new Map(),
+  playerWoyLoading: new Map(),
+  absenceModelByEvent: new Map(),
+  absenceModelLoading: new Map(),
+  dashboardAbsenceEventId: null,
+  dashboardAbsenceOpen: false,
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   backtestReport: null,
@@ -82,6 +94,7 @@ const state = {
   favorites: new Set(safeLSGet("pf_favs") ? JSON.parse(safeLSGet("pf_favs") || "[]") : []),
   loading: false,
   fixturesState: "loading",    // loading | loaded | error (évite le squelette infini)
+  lastFixturesAt: null,
   detailEventId: null,
   bottomTab: "home",
   xgCount: 5,                  // fenêtre active pour affichage xG (5 ou 10)
@@ -570,7 +583,7 @@ function cachedValueFor(ev) {
     nAway: aa.n || 0,
   };
   if (!hasSufficientData(quality)) return null;
-  const model = activeModelFor(ha, aa, { useWeighted: true });
+  const model = activeModelFor(ha, aa, { useWeighted: true, ev });
   if (!model) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const cands = modelCandidates(ev, model, o)
@@ -630,6 +643,13 @@ async function saveBetsData() {
 
 async function activateModelConfig(config) {
   if (!PRED_CONFIGS.includes(config)) return;
+  if (config === "avecAbsents") {
+    const deployment = state.backtestReport && state.backtestReport.deployment;
+    if (!deployment || deployment.status !== "validated" || deployment.recommendedConfig !== "avecAbsents") {
+      showToast("Le modèle avec absences doit être validé par le backtest avant activation.");
+      return;
+    }
+  }
   betsData.settings.activeModelConfig = config;
   state.activeModelConfig = config;
   await saveBetsData();
@@ -646,15 +666,20 @@ async function activateModelConfig(config) {
    serveur + miroir localStorage. ~1 Ko par match consulté. */
 const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
-const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
-const MODEL_VERSION = "xg-poisson-1.0";
+const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"];
+const MODEL_VERSION = "xg-poisson-1.1-absences";
 
 function activeModelConfig() {
-  return PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
+  const config = PRED_CONFIGS.includes(state.activeModelConfig) ? state.activeModelConfig : "full";
+  if (config === "avecAbsents") {
+    const deployment = state.backtestReport && state.backtestReport.deployment;
+    if (!deployment || deployment.status !== "validated" || deployment.recommendedConfig !== "avecAbsents") return "full";
+  }
+  return config;
 }
 
 function modelConfigLabel(config) {
-  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération" })[config] || config;
+  return ({ full: "complet", poisson: "Poisson", dixon: "Dixon-Coles", sansSaison: "sans saison", sansPondération: "sans pondération", avecAbsents: "avec absents" })[config] || config;
 }
 
 function modelRecommendation() {
@@ -688,13 +713,16 @@ function activeModelSettings() {
   if (config === "dixon") return { lambda: { useWeighted: true }, rho: rho || -0.1 };
   if (config === "sansSaison") return { lambda: { useWeighted: true, seasonWeight: 0 }, rho };
   if (config === "sansPondération") return { lambda: { useWeighted: false }, rho };
+  if (config === "avecAbsents") return { lambda: { useWeighted: true }, rho };
   return { lambda: { useWeighted: true }, rho };
 }
 
 function activeModelFor(homeA, awayA, opts = {}) {
   const settings = activeModelSettings();
   const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
-  return lam ? poissonModel(lam.home, lam.away, settings.rho) : null;
+  if (!lam) return null;
+  const adjusted = activeModelConfig() === "avecAbsents" ? absenceAdjustLambdas(opts.ev, lam, true) : lam;
+  return poissonModel(adjusted.home, adjusted.away, settings.rho);
 }
 
 function modelConfigForRecord() {
@@ -817,7 +845,7 @@ function predictionResultForIssue(results, issue, totalGoals) {
 }
 
 /* Probras des issues du modèle pour chaque configuration, à partir des analyses en cache. */
-function predictionProbsFor(d) {
+async function predictionProbsFor(d) {
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
   const pickAll = m => ({
     home: m.home,
@@ -833,12 +861,15 @@ function predictionProbsFor(d) {
   if (!lamFull) return null;
   const lamNoSeason = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true, seasonWeight: 0 });
   const lamSimple = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: false });
+  const absenceModel = await prepareAbsenceModel(d.ev);
+  const absenceLam = absenceModel && absenceModel.status === "validated" ? absenceAdjustLambdas(d.ev, lamFull, true) : null;
   return {
     full: pickAll(poissonModel(lamFull.home, lamFull.away, rhoActif)),
     poisson: pickAll(poissonModel(lamFull.home, lamFull.away, 0)),
     dixon: pickAll(poissonModel(lamFull.home, lamFull.away, rhoDuel)),
     sansSaison: lamNoSeason ? pickAll(poissonModel(lamNoSeason.home, lamNoSeason.away, rhoActif)) : null,
     sansPondération: lamSimple ? pickAll(poissonModel(lamSimple.home, lamSimple.away, rhoActif)) : null,
+    avecAbsents: absenceLam ? pickAll(poissonModel(absenceLam.home, absenceLam.away, rhoActif)) : null,
   };
 }
 
@@ -849,8 +880,12 @@ async function recordPredictionForEvent(d) {
     if (!d || !d.ev || !d.homeAnalysis || !d.awayAnalysis) return;
     const ev = d.ev;
     if (!isPreMatchEvent(ev)) return;
-    if (predictionsData.predictions.some(p => String(p.eventId) === String(ev.id))) return;
-    const probs = predictionProbsFor(d);
+    const alreadyRecorded = predictionsData.predictions.some(p => String(p.eventId) === String(ev.id));
+    if (alreadyRecorded) {
+      await prepareAbsenceModel(ev);
+      return;
+    }
+    const probs = await predictionProbsFor(d);
     if (!probs) return;
     const recordedAt = new Date().toISOString();
     predictionsData.predictions.push({
@@ -869,6 +904,7 @@ async function recordPredictionForEvent(d) {
         awayMatches: d.awayAnalysis.n || 0,
       },
       composition: compositionSnapshotForEvent(d.lineups),
+      absenceImpact: absenceSnapshotForEvent(ev),
       odds: oddsSnapshotForEvent(ev.id, recordedAt),
     });
     await savePredictions();
@@ -1134,6 +1170,7 @@ async function settleOpenBets() {
          comparer avec/sans chaque ajustement (même rho actif que prob). */
       bet.brierSansSaison = typeof bet.probSansSaison === "number" ? (bet.probSansSaison - R) ** 2 : null;
       bet.brierSansPondération = typeof bet.probSansPondération === "number" ? (bet.probSansPondération - R) ** 2 : null;
+      bet.brierAvecAbsents = typeof bet.probAvecAbsents === "number" ? (bet.probAvecAbsents - R) ** 2 : null;
       bet.settledAt = new Date().toISOString();
       changed = true;
     } catch (_) { /* on réessaiera au prochain passage */ }
@@ -1225,6 +1262,7 @@ async function loadAllFixtures(bypass = false) {
   setStatus(`Chargement des matchs des ${DAY_COUNT} prochains jours…`);
   const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c, bypass)));
   const failures = results.filter(r => r.status === "rejected").length;
+  if (failures < COMPETITIONS.length) state.lastFixturesAt = new Date().toISOString();
   renderDayTabs();
   renderLeagueChips();
   renderList();
@@ -1388,6 +1426,96 @@ function matchCardHTML(ev) {
   </button>`;
 }
 
+function dashboardTimestampMs(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e12 ? numeric * 1000 : numeric;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function predictionModelForDashboard(probs) {
+  if (!probs) return null;
+  const over = { ...(probs.over || {}) };
+  for (const [line, pair] of Object.entries(probs.ou || {})) {
+    if (pair && typeof pair.over === "number") over[line] = pair.over;
+  }
+  return {
+    home: probs.home, draw: probs.draw, away: probs.away,
+    over25: probs.over25, btts: probs.btts,
+    over: Object.keys(over).length ? over : null,
+  };
+}
+
+function predictionQualityForDashboard(prediction) {
+  const quality = prediction && prediction.dataQuality;
+  if (!quality || (quality.homeXgCoverage === undefined && quality.awayXgCoverage === undefined && quality.homeMatches === undefined && quality.awayMatches === undefined)) return null;
+  return {
+    coverage: Math.min(Number(quality.homeXgCoverage) || 0, Number(quality.awayXgCoverage) || 0),
+    nHome: Number(quality.homeMatches) || 0,
+    nAway: Number(quality.awayMatches) || 0,
+  };
+}
+
+function predictionOpportunities(prediction, now = Date.now()) {
+  if (!prediction || prediction.settled) return [];
+  const kickoffMs = dashboardTimestampMs(prediction.kickoff || prediction.eventTime);
+  if (kickoffMs === null || kickoffMs <= now) return [];
+  const consultedMs = dashboardTimestampMs(prediction.consultedAt || prediction.recordedAt || prediction.retrievedAt);
+  if (consultedMs === null || consultedMs >= kickoffMs) return [];
+  const recordedConfig = prediction.modelConfig && typeof prediction.modelConfig === "object" ? prediction.modelConfig.activeConfig : prediction.modelConfig;
+  const config = PRED_CONFIGS.includes(recordedConfig) ? recordedConfig : "full";
+  const probs = prediction.probs && prediction.probs[config];
+  const odds = prediction.odds;
+  if (!probs || !odds) return [];
+  const observedMs = dashboardTimestampMs(odds.observedAt || odds.collectedAt);
+  if (observedMs === null || observedMs >= kickoffMs) return [];
+  const event = state.eventsById.get(Number(prediction.eventId)) || {
+    id: prediction.eventId,
+    homeTeam: { name: prediction.home || "Domicile", shortName: prediction.home || "D" },
+    awayTeam: { name: prediction.away || "Extérieur", shortName: prediction.away || "E" },
+  };
+  if (state.eventsById.has(Number(prediction.eventId)) && !isPreMatchEvent(event, now)) return [];
+  const model = predictionModelForDashboard(probs);
+  if (!model || !hasSufficientData(predictionQualityForDashboard(prediction))) return [];
+  const minEdge = betsData.settings && betsData.settings.minEdge !== undefined ? betsData.settings.minEdge : 0.05;
+  return modelCandidates(event, model, odds).filter(candidate => candidate.edge >= minEdge && candidate.ev !== null && candidate.ev > 0);
+}
+
+function dashboardOpportunities(predictions = predictionsData.predictions, now = Date.now()) {
+  const output = [];
+  for (const prediction of Array.isArray(predictions) ? predictions : []) {
+    for (const candidate of predictionOpportunities(prediction, now)) output.push({ prediction, candidate });
+  }
+  return output.sort((a, b) => b.candidate.edge - a.candidate.edge);
+}
+
+function globalDashboardHTML(predictions = predictionsData.predictions, bets = betsData.bets) {
+  const predictionList = Array.isArray(predictions) ? predictions : [];
+  const betList = Array.isArray(bets) ? bets : [];
+  const upcoming = new Map();
+  for (const list of state.compEvents.values()) {
+    for (const event of list || []) if (isPreMatchEvent(event)) upcoming.set(event.id, event);
+  }
+  const opportunities = dashboardOpportunities(predictionList);
+  const openBets = betList.filter(bet => bet && bet.status === "open").length;
+  const compositionAlerts = [...state.missingByEvent.values()].filter(item => item && item.count > 0).length;
+  const insufficient = predictionList.filter(prediction => prediction && !prediction.settled && !hasSufficientData(predictionQualityForDashboard(prediction))).length;
+  const kpi = (value, label) => `<div class="kpi"><div class="k-val">${value}</div><div class="k-lbl">${label}</div></div>`;
+  const top = opportunities.slice(0, 3).map(({ prediction, candidate }) => {
+    const match = prediction.home && prediction.away ? `${prediction.home} vs ${prediction.away}` : `Match ${prediction.eventId}`;
+    return `<div>${esc(match)} · ${esc(candidate.label)} <span class="sub">edge +${(candidate.edge * 100).toFixed(1).replace(".", ",")} %</span></div>`;
+  }).join("");
+  const freshness = state.lastFixturesAt ? fmtDateTime(state.lastFixturesAt) : "pas encore actualisée";
+  return `<details class="section global-dashboard" id="globalDashboardSection"><summary><b>Tableau de bord global local</b></summary>
+    <p class="hint">Synthèse des données déjà collectées sur cet appareil ; aucune analyse massive ni exclusion automatique.</p>
+    ${state.dashboardAbsenceEventId ? absenceDashboardHTML(state.dashboardAbsenceEventId) : ""}
+    <div class="kpi-row">${kpi(upcoming.size, "Matchs à venir chargés")}${kpi(predictionList.length, "Prédictions locales")}${kpi(opportunities.length, "Opportunités potentielles")}${kpi(openBets, "Paris ouverts")}${kpi(compositionAlerts, "Matchs avec absents connus")}${kpi(insufficient, "Données insuffisantes")}</div>
+    <p class="hint"><b>Fraîcheur :</b> ${esc(freshness)}</p>
+    ${top ? `<div class="hint"><b>À vérifier en priorité :</b>${top}</div>` : `<p class="hint">Aucune opportunité potentielle sur les prédictions pré-match valides.</p>`}
+  </details>`;
+}
+
 function renderList() {
   const list = filteredEvents();
   const wrap = $("#matchList");
@@ -1433,10 +1561,19 @@ function renderList() {
 
   wrap.querySelectorAll(".match-card").forEach(card => {
     card.addEventListener("click", e => {
+      const absenceEl = e.target.closest("[data-absence-event]");
       const favEl = e.target.closest("[data-fav]");
       const id = Number(card.dataset.eventId);
+      if (absenceEl) { e.stopPropagation(); openAbsenceDashboard(Number(absenceEl.dataset.absenceEvent)).catch(() => {}); return; }
       if (favEl) { e.stopPropagation(); toggleFavorite(id); return; }
       openDetail(id);
+    });
+    card.addEventListener("keydown", e => {
+      const absenceEl = e.target.closest("[data-absence-event]");
+      if (!absenceEl || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openAbsenceDashboard(Number(absenceEl.dataset.absenceEvent)).catch(() => {});
     });
   });
 }
@@ -1476,15 +1613,362 @@ function lazyLoadVisible() {
 
 /* Compte les absents certains (blessés + suspendus) depuis les compositions */
 function countMissingPlayers(lineups) {
-  const names = [];
+  const players = [];
   if (lineups) {
-    for (const side of [lineups.home, lineups.away]) {
-      for (const mp of (side && side.missingPlayers) || []) {
-        names.push((mp.player && (mp.player.shortName || mp.player.name)) || "?");
+    for (const [side, sideData] of [["home", lineups.home], ["away", lineups.away]]) {
+      for (const mp of (sideData && sideData.missingPlayers) || []) {
+        const player = mp.player || {};
+        players.push({
+          id: player.id ?? null,
+          name: player.shortName || player.name || "?",
+          fullName: player.name || player.shortName || "?",
+          side,
+          position: mp.position || player.position || "",
+          description: mp.description || mp.type || "",
+          expectedEndDate: mp.expectedEndDate || null,
+        });
       }
     }
   }
-  return { count: names.length, names };
+  return { count: players.length, names: players.map(player => player.name), players, confirmed: !!(lineups && lineups.confirmed) };
+}
+
+function playerMinutesFromEvent(event) {
+  if (!event) return null;
+  const statistics = event.statistics || event.playerStatistics || event.stats || {};
+  const values = [statistics.minutesPlayed, statistics.minutes, event.minutesPlayed, event.minutes];
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") continue;
+    const minutes = Number(value);
+    if (Number.isFinite(minutes) && minutes >= 0) return minutes;
+  }
+  return null;
+}
+
+function playerEventEntries(data) {
+  const events = Array.isArray(data) ? data : data && Array.isArray(data.events) ? data.events : [];
+  return events.map(entry => {
+    let event = entry;
+    if (entry && entry.event) {
+      const nested = entry.event;
+      const rest = { ...entry };
+      delete rest.event;
+      event = { ...nested, ...rest, id: nested.id ?? rest.eventId ?? nested.eventId ?? rest.id };
+    }
+    if (!event) return null;
+    const status = event.status && (event.status.type || event.status);
+    const timestamp = dashboardTimestampMs(event.startTimestamp ?? event.timestamp ?? event.kickoff ?? event.date ?? event.startDate);
+    return { event, timestamp, minutes: playerMinutesFromEvent(event), finished: status === "finished" };
+  }).filter(Boolean);
+}
+
+function playerImpactFromEvents(data, playerId, kickoff) {
+  const target = dashboardTimestampMs(kickoff);
+  const finished = playerEventEntries(data).filter(entry => entry.finished && entry.timestamp !== null && entry.minutes !== null && (target === null || entry.timestamp < target))
+    .sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
+  if (!target || finished.length < 5) {
+    return { playerId, minutes: null, matches: finished.length, possibleMinutes: 450, percentage: null, significant: false, status: "insufficient_history" };
+  }
+  const minutes = finished.reduce((sum, event) => sum + event.minutes, 0);
+  const possibleMinutes = finished.length * 90;
+  const percentage = Math.min(1, minutes / possibleMinutes);
+  return { playerId, minutes, matches: finished.length, possibleMinutes, percentage, significant: percentage > 0.75, status: "ok" };
+}
+
+async function loadPlayerEvents(playerId) {
+  const loadedAt = state.playerEventsAt.get(playerId);
+  if (state.playerEventsByPlayer.has(playerId) && (!loadedAt || Date.now() - loadedAt < 24 * 3600e3)) {
+    return state.playerEventsByPlayer.get(playerId);
+  }
+  const promise = fetchJSON(`${API}/player/${playerId}/events/last/0`, { ttl: 24 * 3600e3 }).catch(() => null);
+  state.playerEventsByPlayer.set(playerId, promise);
+  state.playerEventsAt.set(playerId, Date.now());
+  const result = await promise;
+  if (!result && state.playerEventsByPlayer.get(playerId) === promise) {
+    state.playerEventsByPlayer.delete(playerId);
+    state.playerEventsAt.delete(playerId);
+  }
+  return result;
+}
+
+async function loadPlayerImpact(playerId, kickoff, teamId = null) {
+  const kickoffMs = dashboardTimestampMs(kickoff);
+  if (playerId === null || playerId === undefined || kickoffMs === null) return null;
+  const key = `${playerId}:${teamId ?? "unknown"}:${kickoffMs}`;
+  if (state.playerImpactByPlayer.has(key)) return state.playerImpactByPlayer.get(key);
+  const data = await loadPlayerEvents(playerId);
+  if (!data) return null;
+  let impactData = data;
+  if (teamId !== null && teamId !== undefined) {
+    try {
+      const teamData = await fetchJSON(`${API}/team/${teamId}/events/last/0`, { ttl: TTL.teamLast });
+      const events = finishedEventsBefore(teamData && teamData.events, kickoffMs / 1000)
+        .sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 5);
+      const minutesByEvent = new Map();
+      for (const entry of playerEventEntries(data)) {
+        const event = entry.event;
+        const eventId = event && (event.id ?? event.eventId);
+        if (eventId !== null && eventId !== undefined) minutesByEvent.set(String(eventId), entry.minutes);
+      }
+      impactData = {
+        events: events.map(event => {
+          const eventId = event.id ?? event.eventId;
+          const hasEntry = minutesByEvent.has(String(eventId));
+          const minutes = hasEntry ? minutesByEvent.get(String(eventId)) : 0;
+          return { ...event, statistics: { ...(event.statistics || {}), minutesPlayed: minutes } };
+        }),
+      };
+    } catch (_) { return null; }
+  }
+  const impact = playerImpactFromEvents(impactData, playerId, kickoff);
+  state.playerImpactByPlayer.set(key, impact);
+  return impact;
+}
+
+function meanWoy(rows, key, played = null) {
+  const values = rows.filter(row => Number.isFinite(row[key]) && (played === null || row.played === played)).map(row => row[key]);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+function trainWoyImpact(rows, playerId) {
+  const sorted = (Array.isArray(rows) ? rows : []).filter(row => row && Number.isFinite(row.date) && typeof row.played === "boolean" && Number.isFinite(row.xgf) && Number.isFinite(row.xga))
+    .sort((a, b) => a.date - b.date);
+  const base = { playerId, validated: false, rows: sorted.length, trainRows: 0, testRows: 0, modelMaE: null, baselineMaE: null, deltaXgf: 0, deltaXga: 0, reliability: 0 };
+  if (sorted.length < 10) return { ...base, status: "insufficient_data" };
+  const testCount = Math.min(Math.max(2, Math.round(sorted.length * 0.3)), sorted.length - 4);
+  const split = sorted.length - testCount;
+  const train = sorted.slice(0, split);
+  const test = sorted.slice(split);
+  const withXgf = meanWoy(train, "xgf", true);
+  const withoutXgf = meanWoy(train, "xgf", false);
+  const withXga = meanWoy(train, "xga", true);
+  const withoutXga = meanWoy(train, "xga", false);
+  const testPlayed = test.filter(row => row.played).length;
+  const testWithout = test.length - testPlayed;
+  if ([withXgf, withoutXgf, withXga, withoutXga].some(value => value === null) || testPlayed < 1 || testWithout < 1) {
+    return { ...base, status: "insufficient_data", trainRows: train.length, testRows: test.length };
+  }
+  const overallXgf = meanWoy(train, "xgf");
+  const overallXga = meanWoy(train, "xga");
+  const mae = (key, valueFor) => test.reduce((sum, row) => sum + Math.abs(row[key] - valueFor(row)), 0) / test.length;
+  const modelMaE = (mae("xgf", row => row.played ? withXgf : withoutXgf) + mae("xga", row => row.played ? withXga : withoutXga)) / 2;
+  const baselineMaE = (mae("xgf", () => overallXgf) + mae("xga", () => overallXga)) / 2;
+  const validated = modelMaE < baselineMaE;
+  const allWithXgf = meanWoy(sorted, "xgf", true);
+  const allWithoutXgf = meanWoy(sorted, "xgf", false);
+  const allWithXga = meanWoy(sorted, "xga", true);
+  const allWithoutXga = meanWoy(sorted, "xga", false);
+  if ([allWithXgf, allWithoutXgf, allWithXga, allWithoutXga].some(value => value === null)) return { ...base, status: "insufficient_data", trainRows: train.length, testRows: test.length };
+  const reliability = validated ? Math.min(1, sorted.length / 20) : 0;
+  const clamp = value => Math.max(-0.5, Math.min(0.5, value));
+  return {
+    ...base,
+    status: validated ? "validated" : "not_validated",
+    validated,
+    trainRows: train.length,
+    testRows: test.length,
+    modelMaE,
+    baselineMaE,
+    deltaXgf: clamp((allWithXgf - allWithoutXgf) * reliability),
+    deltaXga: clamp((allWithoutXga - allWithXga) * reliability),
+    reliability,
+    withXgf: allWithXgf,
+    withoutXgf: allWithoutXgf,
+    withXga: allWithXga,
+    withoutXga: allWithoutXga,
+  };
+}
+
+async function loadPlayerWoy(playerId, teamId, kickoff) {
+  const kickoffMs = dashboardTimestampMs(kickoff);
+  if (playerId === null || playerId === undefined || teamId === null || teamId === undefined || kickoffMs === null) return null;
+  const key = `${playerId}:${teamId}:${kickoffMs}`;
+  if (state.playerWoyByPlayer.has(key)) return state.playerWoyByPlayer.get(key);
+  if (state.playerWoyLoading.has(key)) return state.playerWoyLoading.get(key);
+  const promise = (async () => {
+    const data = await loadPlayerEvents(playerId);
+    if (!data) return null;
+    const minutesByEvent = new Map();
+    for (const entry of playerEventEntries(data)) {
+      const event = entry.event;
+      const eventId = event && (event.id ?? event.eventId);
+      if (eventId !== null && eventId !== undefined) minutesByEvent.set(String(eventId), entry.minutes);
+    }
+    const targetKey = String(kickoffMs / 1000);
+    let teamRows = state.xgAllByTeam.get(`${teamId}_${targetKey}`) || [];
+    if (!teamRows.length) {
+      try {
+        const teamData = await fetchJSON(`${API}/team/${teamId}/events/last/0`, { ttl: TTL.teamLast });
+        const events = finishedEventsBefore(teamData && teamData.events, kickoffMs / 1000)
+          .sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 20);
+        teamRows = await Promise.all(events.map(async event => {
+          try {
+            const statsData = await fetchJSON(`${API}/event/${event.id}/statistics`, { ttl: TTL.stats });
+            const stats = statsPeriod(statsData);
+            const isHome = event.homeTeam && Number(event.homeTeam.id) === Number(teamId);
+            const side = isHome ? "home" : "away";
+            const other = isHome ? "away" : "home";
+            const xgf = stats && stats.expectedGoals ? stats.expectedGoals[side] : null;
+            const xga = stats && stats.expectedGoals ? stats.expectedGoals[other] : null;
+            if (!Number.isFinite(xgf) || !Number.isFinite(xga)) return null;
+            return { eventId: event.id, date: event.startTimestamp, xgf, xga };
+          } catch (_) { return null; }
+        }));
+      } catch (_) { teamRows = []; }
+    }
+    const rows = teamRows.filter(Boolean).map(row => {
+      const eventId = row.eventId ?? row.id;
+      const date = dashboardTimestampMs(row.date);
+      const minutes = minutesByEvent.has(String(eventId)) ? minutesByEvent.get(String(eventId)) : 0;
+      return {
+        eventId,
+        date,
+        played: Number.isFinite(minutes) && minutes > 0,
+        xgf: row.xgf,
+        xga: row.xga,
+      };
+    }).filter(row => row.date !== null && row.date < kickoffMs && Number.isFinite(row.xgf) && Number.isFinite(row.xga))
+      .sort((a, b) => b.date - a.date).slice(0, 20);
+    const impact = trainWoyImpact(rows, playerId);
+    state.playerWoyByPlayer.set(key, impact);
+    return impact;
+  })();
+  state.playerWoyLoading.set(key, promise);
+  try { return await promise; } finally { state.playerWoyLoading.delete(key); }
+}
+
+function absenceCacheIsFresh(eventId) {
+  const loadedAt = state.missingByEventAt.get(eventId);
+  return !loadedAt || Date.now() - loadedAt < TTL.lineups;
+}
+
+async function loadAbsenceImpact(ev, missing) {
+  if (!ev) return null;
+  const eventId = Number(ev.id);
+  if (!absenceCacheIsFresh(eventId)) {
+    const freshMissing = await loadLineupsCount(eventId);
+    if (!freshMissing) return null;
+    missing = freshMissing;
+  }
+  if (state.absenceImpactByEvent.has(eventId)) return state.absenceImpactByEvent.get(eventId);
+  if (state.absenceImpactLoading.has(eventId)) return state.absenceImpactLoading.get(eventId);
+  const empty = { players: [], significant: [], significantCount: 0 };
+  if (!missing || !missing.confirmed || !Array.isArray(missing.players) || missing.players.length < 2) {
+    const result = { ...empty, status: "not_required" };
+    state.absenceImpactByEvent.set(eventId, result);
+    return result;
+  }
+  const players = missing.players.filter(player => player.id !== null && player.id !== undefined);
+  if (players.length < 2) {
+    const result = { ...empty, status: "unavailable" };
+    state.absenceImpactByEvent.set(eventId, result);
+    return result;
+  }
+  const promise = (async () => {
+    const impacts = await Promise.all(players.map(player => {
+      const teamId = player.side === "home" ? ev.homeTeam && ev.homeTeam.id : ev.awayTeam && ev.awayTeam.id;
+      return loadPlayerImpact(player.id, ev.startTimestamp, teamId);
+    }));
+    const detailed = players.map((player, index) => ({ ...player, impact: impacts[index] }));
+    const significant = detailed.filter(player => player.impact && player.impact.significant);
+    return { ...empty, players: detailed, significant, significantCount: significant.length, status: "ok" };
+  })();
+  state.absenceImpactLoading.set(eventId, promise);
+  try {
+    const result = await promise;
+    state.absenceImpactByEvent.set(eventId, result);
+    return result;
+  } catch (_) {
+    const result = { ...empty, status: "unavailable" };
+    state.absenceImpactByEvent.set(eventId, result);
+    return result;
+  } finally {
+    state.absenceImpactLoading.delete(eventId);
+  }
+}
+
+function absenceAdjustLambdas(ev, lam, enabled) {
+  if (!enabled || !ev || !lam) return lam;
+  const adjustment = state.absenceModelByEvent.get(Number(ev.id));
+  if (!adjustment || adjustment.status !== "validated") return lam;
+  const clamp = value => Math.min(3.6, Math.max(0.15, value));
+  return {
+    ...lam,
+    home: clamp(lam.home - adjustment.homeAttack + adjustment.awayDefense),
+    away: clamp(lam.away - adjustment.awayAttack + adjustment.homeDefense),
+  };
+}
+
+async function prepareAbsenceModel(ev) {
+  if (!ev) return null;
+  const eventId = Number(ev.id);
+  if (!absenceCacheIsFresh(eventId)) state.absenceModelByEvent.delete(eventId);
+  if (state.absenceModelByEvent.has(eventId)) return state.absenceModelByEvent.get(eventId);
+  if (state.absenceModelLoading.has(eventId)) return state.absenceModelLoading.get(eventId);
+  const empty = { status: "not_required", players: [], homeAttack: 0, awayAttack: 0, homeDefense: 0, awayDefense: 0 };
+  const promise = (async () => {
+    const missing = await loadLineupsCount(eventId);
+    if (!missing) return null;
+    if (!missing.confirmed || missing.count < 2) return empty;
+    const players = missing.players.filter(player => player.id !== null && player.id !== undefined);
+    if (!players.length) return empty;
+    const detailed = await Promise.all(players.map(async player => {
+      const teamId = player.side === "home" ? ev.homeTeam && ev.homeTeam.id : ev.awayTeam && ev.awayTeam.id;
+      const minutes = await loadPlayerImpact(player.id, ev.startTimestamp, teamId);
+      if (!minutes || !minutes.significant) return { ...player, minutes, woy: null };
+      const woy = await loadPlayerWoy(player.id, teamId, ev.startTimestamp);
+      return { ...player, minutes, woy };
+    }));
+    const validated = detailed.filter(player => player.woy && player.woy.validated);
+    const sum = (side, key) => validated.filter(player => player.side === side).reduce((total, player) => total + (player.woy[key] || 0), 0);
+    return {
+      status: validated.length ? "validated" : "unavailable",
+      players: detailed,
+      homeAttack: sum("home", "deltaXgf"),
+      awayAttack: sum("away", "deltaXgf"),
+      homeDefense: sum("home", "deltaXga"),
+      awayDefense: sum("away", "deltaXga"),
+    };
+  })();
+  state.absenceModelLoading.set(eventId, promise);
+  try {
+    const result = await promise;
+    if (result) state.absenceModelByEvent.set(eventId, result);
+    return result;
+  } catch (_) {
+    return { ...empty, status: "unavailable" };
+  } finally {
+    state.absenceModelLoading.delete(eventId);
+  }
+}
+
+function absenceSnapshotForEvent(ev) {
+  const model = ev && state.absenceModelByEvent.get(Number(ev.id));
+  if (!model) return null;
+  return {
+    status: model.status,
+    homeAttack: model.homeAttack,
+    awayAttack: model.awayAttack,
+    homeDefense: model.homeDefense,
+    awayDefense: model.awayDefense,
+    players: (Array.isArray(model.players) ? model.players : []).map(player => ({
+      id: player.id,
+      name: player.name,
+      side: player.side,
+      minutes: player.minutes,
+      woy: player.woy ? {
+        validated: player.woy.validated,
+        rows: player.woy.rows,
+        trainRows: player.woy.trainRows,
+        testRows: player.woy.testRows,
+        modelMaE: player.woy.modelMaE,
+        baselineMaE: player.woy.baselineMaE,
+        deltaXgf: player.woy.deltaXgf,
+        deltaXga: player.woy.deltaXga,
+        reliability: player.woy.reliability,
+      } : null,
+    })),
+  };
 }
 
 function compositionSnapshotForEvent(lineups) {
@@ -1509,23 +1993,96 @@ function compositionAlertHTML(lineups) {
 }
 
 async function loadLineupsCount(eventId) {
-  if (state.missingByEvent.has(eventId)) return state.missingByEvent.get(eventId);
+  const loadedAt = state.missingByEventAt.get(eventId);
+  if (state.missingByEvent.has(eventId) && (!loadedAt || Date.now() - loadedAt < TTL.lineups)) return state.missingByEvent.get(eventId);
   try {
     const data = await fetchJSON(`${API}/event/${eventId}/lineups`, { ttl: TTL.lineups });
     const res = countMissingPlayers(data);
     state.missingByEvent.set(eventId, res);
+    state.missingByEventAt.set(eventId, Date.now());
+    state.absenceImpactByEvent.delete(eventId);
+    state.absenceModelByEvent.delete(eventId);
     return res;
   } catch (_) { return null; }
+}
+
+function absenceBadgeHTML(ev, missing) {
+  if (!missing || !missing.count) return "";
+  const eventId = Number(ev.id);
+  const impact = state.absenceImpactByEvent.get(eventId);
+  const suffix = missing.count > 1 ? "s" : "";
+  const label = `${missing.count} absent${suffix} ${missing.confirmed ? `certain${suffix}` : `signalé${suffix}`}`;
+  const names = missing.names.join(", ");
+  const significant = impact && Array.isArray(impact.significant) ? impact.significant : [];
+  const title = impact && impact.significantCount >= 2
+    ? `Absents : ${names}. ${significant.map(player => player.name).join(", ")} ont dépassé 75 % des minutes sur les 5 derniers matchs de leur équipe.`
+    : names;
+  if (impact && impact.significantCount >= 2) {
+    return `<span class="absent-chip absent-alert" role="button" tabindex="0" data-absence-event="${eventId}" title="${esc(title)}">⚠ ${label}</span>`;
+  }
+  return `<span class="absent-chip" role="button" tabindex="0" data-absence-event="${eventId}" title="${esc(title)}">${label}</span>`;
+}
+
+function updateAbsenceBadge(ev, missing) {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll(`[data-note-for="${ev.id}"]`).forEach(element => {
+    element.innerHTML = absenceBadgeHTML(ev, missing);
+  });
+}
+
+function absenceDashboardHTML(eventId) {
+  const id = Number(eventId);
+  const ev = state.eventsById.get(id);
+  const missing = state.missingByEvent.get(id);
+  if (!missing) return `<p class="hint">Compositions indisponibles pour ce match.</p>`;
+  const impact = state.absenceImpactByEvent.get(id);
+  const impactPlayers = impact && Array.isArray(impact.players) ? impact.players : [];
+  const missingPlayers = missing && Array.isArray(missing.players) ? missing.players : [];
+  const players = (impactPlayers.length ? impactPlayers : missingPlayers).map(player => {
+    const team = ev ? (player.side === "home" ? ev.homeTeam.name : ev.awayTeam.name) : player.side;
+    const playerImpact = player.impact || null;
+    const minutes = playerImpact && playerImpact.minutes !== null && playerImpact.minutes !== undefined
+      ? `${playerImpact.minutes} min / ${playerImpact.possibleMinutes} · ${pct(playerImpact.percentage)}`
+      : "minutes indisponibles";
+    const reason = reasonLabel({ description: player.description, type: player.description });
+    return `<div class="m-line"><span><b>${esc(team)} · ${esc(player.fullName || player.name)}</b><br><span class="sub">${esc(reason)} · ${esc(minutes)}</span></span></div>`;
+  }).join("");
+  const match = ev ? `${ev.homeTeam.name} vs ${ev.awayTeam.name}` : `Match ${id}`;
+  return `<div class="absence-dashboard-detail"><p class="hint"><b>${esc(match)}</b> · ${missing.confirmed ? "compositions officielles" : "compositions probables"}</p>${players || `<p class="hint">Aucun absent renseigné.</p>`}<p class="hint">Seuil d’alerte : au moins 2 absents confirmés, chacun avec plus de 75 % des 450 minutes possibles sur les 5 derniers matchs de leur équipe.</p></div>`;
+}
+
+async function openAbsenceDashboard(eventId) {
+  const id = Number(eventId);
+  let ev = state.eventsById.get(id);
+  if (!ev) {
+    try {
+      const data = await fetchJSON(`${API}/event/${id}`, { ttl: TTL.event });
+      ev = data && data.event;
+      if (ev) state.eventsById.set(id, ev);
+    } catch (_) {}
+  }
+  const missing = await loadLineupsCount(id);
+  if (!ev || !missing || !missing.count) return;
+  await loadAbsenceImpact(ev, missing);
+  state.dashboardAbsenceEventId = id;
+  state.dashboardAbsenceOpen = true;
+  state.bottomTab = "history";
+  if ($("#betsView").hidden) openBetsView(); else renderBetsView();
+  const dashboard = $("#globalDashboardSection");
+  if (dashboard) {
+    dashboard.open = true;
+    dashboard.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  updateBottomBar();
 }
 
 async function loadCardExtras(ev) {
   /* Badge absents certains (matchs à venir uniquement) */
   if (!isFinished(ev)) {
     loadLineupsCount(ev.id).then(miss => {
+      updateAbsenceBadge(ev, miss || { count: 0, names: [], players: [], confirmed: false });
       if (!miss || !miss.count) return;
-      document.querySelectorAll(`[data-note-for="${ev.id}"]`).forEach(el => {
-        el.innerHTML = `<span class="absent-chip" title="${esc(miss.names.join(", "))}">${miss.count} absent${miss.count > 1 ? "s" : ""} certain${miss.count > 1 ? "s" : ""}</span>`;
-      });
+      loadAbsenceImpact(ev, miss).then(() => updateAbsenceBadge(ev, miss)).catch(() => {});
     });
   }
   /* Cotes 1X2 */
@@ -2078,6 +2635,12 @@ async function loadDetail(id, baseEvent) {
     positions: posRes.status === "fulfilled" ? posRes.value : null,
   };
   state.detailData.refCards = null;
+  if (lineupsRes.status === "fulfilled" && lineupsRes.value) {
+    state.missingByEvent.set(id, countMissingPlayers(lineupsRes.value));
+    state.missingByEventAt.set(id, Date.now());
+    state.absenceImpactByEvent.delete(id);
+    state.absenceModelByEvent.delete(id);
+  }
   if (ev.referee && ev.referee.id) {
     try { state.detailData.refCards = await loadRefereeCardSplit(ev.referee.id, ev.startTimestamp); } catch (_) {}
   }
@@ -2085,7 +2648,9 @@ async function loadDetail(id, baseEvent) {
   renderDetail();
   /* Enregistrement automatique de la prédiction pour cette fiche consultée
      (§13.4, §16 CdC) — accélère la collecte sans action utilisateur. */
-  recordPredictionForEvent(state.detailData).catch(() => {});
+  recordPredictionForEvent(state.detailData).then(() => {
+    if (state.detailEventId === id) renderDetail();
+  }).catch(() => {});
   refreshMoves().then(changed => { if (changed && state.detailData && state.detailEventId === id) renderDetail(); }).catch(() => {});
   startDetailTimers();
 }
@@ -2239,7 +2804,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
   let modelEdges = { home: null, draw: null, away: null };
   if (isPreMatchEvent(ev) && homeA && awayA) {
     try {
-      const model = activeModelFor(homeA, awayA);
+      const model = activeModelFor(homeA, awayA, { ev });
       if (model) {
         const fair = impliedProbs([o.home, o.draw, o.away]);
         if (fair[0] !== null) modelEdges.home = model.home - fair[0];
@@ -2352,12 +2917,13 @@ function buildOneModel(ev, homeA, awayA, label, opts) {
   const settings = activeModelSettings();
   const lam = lambdasFor(homeA, awayA, { ...opts, ...settings.lambda });
   if (!lam) return null;
-  const model = poissonModel(lam.home, lam.away, settings.rho);
+  const adjustedLam = activeModelConfig() === "avecAbsents" ? absenceAdjustLambdas(ev, lam, true) : lam;
+  const model = poissonModel(adjustedLam.home, adjustedLam.away, settings.rho);
   const coverage = Math.min(
     homeA ? (homeA.xgCoverage || 0) / Math.max(1, homeA.n || homeA.rows.length) : 0,
     awayA ? (awayA.xgCoverage || 0) / Math.max(1, awayA.n || awayA.rows.length) : 0
   );
-  return { label, lam, model, coverage, nHome: homeA && (homeA.n || homeA.rows.length), nAway: awayA && (awayA.n || awayA.rows.length) };
+  return { label, lam: adjustedLam, model, coverage, nHome: homeA && (homeA.n || homeA.rows.length), nAway: awayA && (awayA.n || awayA.rows.length) };
 }
 
 function modelSectionHTML(ev, homeA, awayA) {
@@ -2823,7 +3389,7 @@ function showToast(msg) {
 function modelProbFor(market, sel, line = null) {
   const d = state.detailData;
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
-  const m = activeModelFor(d.homeAnalysis, d.awayAnalysis);
+  const m = activeModelFor(d.homeAnalysis, d.awayAnalysis, { ev: d.ev });
   if (!m) return null;
   if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
   if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
@@ -2838,7 +3404,7 @@ function modelProbFor(market, sel, line = null) {
    - sansPondération : lambdas sur moyennes simples (useWeighted false),
      rho actif (axe « pondération globale : recent+adversaire+lieu+saison ») */
 function dualModelProbsFor(d, market, sel, line = null) {
-  const empty = { poisson: null, dixon: null, sansSaison: null, sansPondération: null };
+  const empty = { poisson: null, dixon: null, sansSaison: null, sansPondération: null, avecAbsents: null };
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return empty;
   const pick = m => {
     if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
@@ -2851,12 +3417,15 @@ function dualModelProbsFor(d, market, sel, line = null) {
   const lamFull = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
   const lamNoSeason = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true, seasonWeight: 0 });
   const lamSimple = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: false });
+  const absenceModel = d.ev ? state.absenceModelByEvent.get(Number(d.ev.id)) : null;
+  const lamAbsents = absenceModel && absenceModel.status === "validated" ? absenceAdjustLambdas(d.ev, lamFull, true) : null;
   if (!lamFull) return empty;
   return {
     poisson: pick(poissonModel(lamFull.home, lamFull.away, 0)),
     dixon: pick(poissonModel(lamFull.home, lamFull.away, rhoDuel)),
     sansSaison: lamNoSeason ? pick(poissonModel(lamNoSeason.home, lamNoSeason.away, rhoActif)) : null,
     sansPondération: lamSimple ? pick(poissonModel(lamSimple.home, lamSimple.away, rhoActif)) : null,
+    avecAbsents: lamAbsents ? pick(poissonModel(lamAbsents.home, lamAbsents.away, rhoActif)) : null,
   };
 }
 function openRecordModal(ds) {
@@ -2880,7 +3449,7 @@ function openRecordModal(ds) {
   const dual = dualModelProbsFor(d, ds.market, ds.sel, line);
   recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge, line,
     probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: activeModelConfig(),
-    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération,
+    probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération, probAvecAbsents: dual.avecAbsents,
     modelVersion: MODEL_VERSION, modelConfig: modelConfigForRecord(),
     dataSources: dataSourcesForRecord(), odds: oddsSnapshotForEvent(ev.id), initialOdd: num(ds.odd) };
   $("#betModalMatch").textContent = `${ev.homeTeam.name} vs ${ev.awayTeam.name} · ${fmtDate(ev.startTimestamp)} ${fmtTime(ev.startTimestamp)}`;
@@ -2932,6 +3501,7 @@ async function saveRecordedBet() {
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
     probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
+    probAvecAbsents: recordDraft.probAvecAbsents ?? null,
     modelActive: recordDraft.modelActive || (recordDraft.prob !== null ? activeModelConfig() : null),
     modelVersion: recordDraft.modelVersion || MODEL_VERSION,
     modelConfig: recordDraft.modelConfig || null,
@@ -3009,6 +3579,15 @@ function updateBottomBar() {
   const br = $("#bbBankroll");
   if (br) { const v = currentBankroll(); br.textContent = Math.abs(v) >= 1000 ? (v / 1000).toFixed(2).replace(".", ",") + " k€" : fmtEUR(v); }
 }
+function betsSectionIdsForTab(tab) {
+  return {
+    open: ["betsOpenSection"],
+    bankroll: ["betsBankrollSection", "betsOddsConfigSection"],
+    history: ["globalDashboardSection", "betsHistorySection"],
+    model: ["betsModelSection", "backtestSection"],
+  }[tab] || [];
+}
+
 function goToBottomTab(tab) {
   state.bottomTab = tab;
   if (tab === "home") {
@@ -3018,7 +3597,8 @@ function goToBottomTab(tab) {
     return;
   }
   if ($("#betsView").hidden) openBetsView();
-  const target = { open: "#betsOpenSection", bankroll: "#betsBankrollSection", history: "#betsHistorySection", model: "#betsModelSection" }[tab];
+  else renderBetsView();
+  const target = { open: "#betsOpenSection", bankroll: "#betsBankrollSection", history: "#globalDashboardSection", model: "#betsModelSection" }[tab];
   requestAnimationFrame(() => {
     const el = target && document.querySelector(target);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3218,12 +3798,23 @@ function renderBetsView() {
     ${openBets.length ? openBets.map(betItemHTML).join("") : `<p class="hint">Aucun pari en cours. Ouvrez un match, cliquez sur une cote (par exemple 2,15) ou sur « + Paris » dans le modèle pour l'enregistrer ici.</p>`}
   </section>
 
+  ${globalDashboardHTML()}
+
   <section class="section" id="betsHistorySection">
     <h3>Historique <span class="sub">${settledAsc.length} pari(s) réglé(s) · ${stats.wins} gagné(s) / ${stats.losses} perdu(s)</span></h3>
     ${storageInfoHTML()}
     ${bets.length ? `<p style="margin:2px 0 10px"><a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter tous les paris (CSV pour tableur)</a></p>` : ""}
     ${settledAsc.length ? [...settledAsc].reverse().map(betItemHTML).join("") : `<p class="hint">Aucun pari réglé pour le moment — les résultats apparaîtront ici automatiquement après les matchs.</p>`}
   </section>`;
+  const visibleSections = betsSectionIdsForTab(state.bottomTab);
+  for (const section of wrap.children) section.hidden = !visibleSections.includes(section.id);
+  if (state.dashboardAbsenceEventId) {
+    const dashboard = wrap.querySelector("#globalDashboardSection");
+    if (dashboard) {
+      dashboard.open = state.dashboardAbsenceOpen;
+      dashboard.addEventListener("toggle", () => { state.dashboardAbsenceOpen = dashboard.open; });
+    }
+  }
   if (BETS_URL) loadOddsConfigIntoUI();
 }
 
@@ -3529,8 +4120,8 @@ async function init() {
   renderDayTabs();
   renderLeagueChips();
   renderList();
-  loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); }).catch(() => {});
-  loadPredictions().then(() => settlePredictions()).catch(() => {});
+  loadBetsData().then(() => settleOpenBets()).then(() => { updateBetsBadge(); updateBottomBar(); if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
+  loadPredictions().then(() => settlePredictions()).then(() => { if (!$("#betsView").hidden) renderBetsView(); }).catch(() => {});
   loadBacktestReport().catch(() => {});
   loadStorageInfo().catch(() => {});
   loadAllFixtures().catch(() => {
@@ -3545,7 +4136,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, betsSectionIdsForTab, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

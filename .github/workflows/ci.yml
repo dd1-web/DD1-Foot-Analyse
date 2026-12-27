@@ -39,5 +39,6 @@ jobs:
           node tests/storage.test.js
           node tests/over_under.test.js
           node tests/render.test.js
+          node tests/absence.test.js
       - name: Server regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'

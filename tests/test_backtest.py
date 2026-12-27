@@ -188,6 +188,15 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(not_retained["deployment"]["status"], "not_retained")
         self.assertEqual(not_retained["deployment"]["recommendedConfig"], "full")
 
+    def test_deployment_requires_complete_candidate_matches(self):
+        predictions = [self.prediction(day, "avecAbsents") for day in range(1, 501)]
+        records, _ = backtest.prepare_records(predictions)
+        test = records[-150:]
+        test[0]["probs"]["avecAbsents"] = {}
+        decision = backtest.deployment_decision(records, test, "avecAbsents")
+        self.assertEqual(decision["status"], "insufficient_data")
+        self.assertEqual(decision["candidateTestMatches"], 149)
+
 
 if __name__ == "__main__":
     unittest.main()

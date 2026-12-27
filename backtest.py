@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timezone
 
 
-CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"]
+CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"]
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
 MIN_DEPLOY_TOTAL = 500
 MIN_DEPLOY_TEST = 150
@@ -425,6 +425,18 @@ def calibration_report(records, config, issues=None, market=False, bin_count=5, 
     return result
 
 
+def complete_pair_match_count(records, config_a, config_b):
+    count = 0
+    for record in records:
+        if all(
+            valid_probability(probability_for_issue(record["probs"].get(config, {}), issue))
+            for config in (config_a, config_b)
+            for issue in BASE_ISSUES
+        ):
+            count += 1
+    return count
+
+
 def deployment_decision(records, test, selected):
     summary = {
         "recommendedConfig": "full",
@@ -447,6 +459,14 @@ def deployment_decision(records, test, selected):
             "status": "insufficient_data",
             "reason": "Aucune paire commune disponible pour comparer la configuration candidate à full.",
         }
+    candidate_matches = complete_pair_match_count(test, "full", selected)
+    if candidate_matches < MIN_DEPLOY_TEST:
+        return {
+            **summary,
+            "status": "insufficient_data",
+            "reason": f"Au moins {MIN_DEPLOY_TEST} matchs avec probabilités complètes sur le test sont nécessaires pour cette configuration candidate.",
+            "candidateTestMatches": candidate_matches,
+        }
     improved = (
         candidate["brier"] <= baseline["brier"] - MIN_DEPLOY_BRIER_IMPROVEMENT
         and candidate["logLoss"] <= baseline["logLoss"]
@@ -455,6 +475,7 @@ def deployment_decision(records, test, selected):
         **summary,
         "recommendedConfig": selected if improved else "full",
         "status": "validated" if improved else "not_retained",
+        "candidateTestMatches": candidate_matches,
         "reason": (
             "La configuration candidate améliore Brier et ne dégrade pas Log Loss sur le test."
             if improved else

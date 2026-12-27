@@ -43,10 +43,12 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
 - **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées, couverture par compétition, audit temporal des prédictions et recommandation de configuration activable manuellement
+- **Historique enrichi** : tableau de bord global local replié avec prédictions, opportunités potentielles, absents et fraîcheur des données ; Bankroll reste dans son propre onglet
 - **Alerte modèle repliable** : configuration active et raison du changement signalées dans la fiche, avec retour à la couleur normale après consultation
 - **Traçabilité bookmaker** : cotes, lignes et dates conservées, avec métriques par bookmaker dans un bloc replié par défaut
 - **Météo au stade** : contexte indicatif
-- **Absents et compositions** : informations collectées périodiquement
+- **Absents et compositions** : alerte clignotante si au moins deux absents confirmés ont chacun joué plus de 75 % des 450 minutes possibles sur les cinq derniers matchs terminés de leur équipe ; le badge ouvre le détail dans **Historique → tableau de bord**
+- **Configuration expérimentale `avecAbsents`** : collecte paresseuse et cache de 24 h pour les minutes, analyse WOWY avec/sans joueur et validation chronologique ; elle reste inactive par défaut et ne peut être activée manuellement qu’après validation du backtest
 
 ## Configuration
 
@@ -64,6 +66,7 @@ partagé par le client et le backend ; la matrice des sources et licences est da
 - Export CSV disponible depuis la vue « Mes paris »
 - Les données de cotes sont relevées toutes les 10 minutes (`odds_snapshots.jsonl`)
 - Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
+- Les minutes des absents sont collectées paresseusement, seulement pour les cartes avec au moins deux absents confirmés, avec un cache de 24 heures ; aucun import massif d’historique n’est déclenché
 - Le stockage est borné pour rester sous 100 Mo ; la vue « Mes paris » affiche le total et une alerte si les données utilisateur dépassent le budget serveur
 
 ## Sources de données

@@ -140,6 +140,37 @@ try {
   assert(insufficientHtml.includes("Premier League"));
   assert(insufficientHtml.includes("Audit des prédictions"));
   assert(!insufficientHtml.includes("<details open"));
+  const dashboardKickoff = (Date.now() + 86400000) / 1000;
+  const dashboardPrediction = {
+    eventId: 999, kickoff: dashboardKickoff, settled: false, home: "Home", away: "Away",
+    consultedAt: new Date().toISOString(), modelConfig: { activeConfig: "full" },
+    probs: { full: {
+      home: 0.5, draw: 0.2, away: 0.3, over25: 0.6, btts: 0.4,
+      ou: { "1.5": { over: 0.8, under: 0.2 }, "2.5": { over: 0.6, under: 0.4 } },
+    } },
+    dataQuality: { homeXgCoverage: 1, awayXgCoverage: 1, homeMatches: 5, awayMatches: 5 },
+    odds: {
+      observedAt: new Date().toISOString(), home: 2.0, draw: 3.0, away: 4.0,
+      ou25: { Over: 1.8, Under: 2.0 },
+      ouLines: { "1.5": { Over: 1.2, Under: 3.0 }, "2.5": { Over: 1.8, Under: 2.0 } },
+      btts: { Yes: 1.7, No: 2.1 },
+    },
+  };
+  const dashboardOpportunities = pf.dashboardOpportunities([dashboardPrediction]);
+  assert(dashboardOpportunities.length > 0);
+  assert(dashboardOpportunities.some(item => item.candidate.key === "ou_2.5_over"));
+  const dashboardHtml = pf.globalDashboardHTML([dashboardPrediction], []);
+  assert(dashboardHtml.includes("Tableau de bord global local"));
+  assert(dashboardHtml.includes("Opportunités potentielles"));
+  assert(dashboardHtml.includes("Home vs Away"));
+  assert(!dashboardHtml.includes("<details open"));
+  const lateDashboardPrediction = { ...dashboardPrediction, odds: { ...dashboardPrediction.odds, observedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() } };
+  assert.equal(pf.dashboardOpportunities([lateDashboardPrediction]).length, 0);
+  const lateConsultationPrediction = { ...dashboardPrediction, consultedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() };
+  assert.equal(pf.dashboardOpportunities([lateConsultationPrediction]).length, 0);
+  assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection"]);
+  assert(!pf.betsSectionIdsForTab("history").includes("betsBankrollSection"));
+  assert.deepEqual(pf.betsSectionIdsForTab("bankroll"), ["betsBankrollSection", "betsOddsConfigSection"]);
   console.log("multi-line render tests: OK");
 } catch (err) {
   console.error(err);
