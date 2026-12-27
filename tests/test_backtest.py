@@ -92,6 +92,22 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(report["unmappedSnapshots"], 1)
         self.assertEqual(row["coverageStatus"], "données_locales")
 
+    def test_validation_metrics_use_paired_samples_and_uncertainty(self):
+        predictions = [self.prediction(day, "full" if day <= 4 else "poisson") for day in range(1, 7)]
+        predictions[4]["odds"] = {}
+        predictions[5]["probs"]["poisson"]["home"] = None
+        report = backtest.build_backtest_report(predictions, [{"tid": 17, "name": "Premier League"}])
+        test = report["test"]
+        self.assertEqual(test["model"]["n"], test["market"]["n"])
+        self.assertEqual(sum(b["n"] for b in test["calibration"]), test["model"]["n"])
+        self.assertEqual(sum(b["n"] for b in test["calibrationMarket"]), test["market"]["n"])
+        self.assertEqual(len(test["calibration"]), 5)
+        self.assertIn("17", test["byCompetition"])
+        for entry in test["ablation"].values():
+            self.assertEqual(entry["n"], entry["selected"]["n"])
+            self.assertEqual(entry["n"], entry["config"]["n"])
+        self.assertIsNotNone(test["model"]["brierCi95"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

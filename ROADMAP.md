@@ -26,6 +26,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
 - Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
+- Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
 
 ## Matrice des critères du MVP
 
@@ -40,7 +41,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
 | Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
-| Backtest chronologique | Partiel : hold-out v1 sur les prédictions locales horodatées | Ajouter les imports historiques multi-saisons et les tests d'ablation hors échantillon |
+| Backtest chronologique | Partiel : hold-out v2 sur les prédictions locales horodatées, avec calibration et ablations appariées | Ajouter les imports historiques multi-saisons, le réentraînement et les ablations des variables non encore couvertes |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
 | Couverture et licences documentées | Partiel : matrice initiale, usage personnel non commercial déclaré et couverture locale observable | Mesurer la couverture externe et relire les licences avant toute diffusion ou monétisation |
 
@@ -64,7 +65,7 @@ La détection de value et les paris Over/Under multi-lignes sont implémentés. 
 
 ### Phase 4 — Backtesting sérieux
 
-Le endpoint `/api/backtest` fournit désormais un hold-out chronologique sur les prédictions locales valides. Il ne réentraîne pas encore le modèle sur des données historiques externes ; cette phase reste à compléter avant toute conclusion de performance.
+Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédictions locales valides : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché sur les mêmes paires, ablations hors échantillon et résultats par compétition. Il ne réentraîne pas encore le modèle sur des données historiques externes ; les imports multi-saisons et les ablations des variables non couvertes restent à compléter avant toute conclusion de performance.
 
 ### Phase 5 — Automatisation globale
 
