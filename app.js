@@ -97,6 +97,7 @@ const state = {
   lastFixturesAt: null,
   detailEventId: null,
   bottomTab: "home",
+  historySectionOrder: null,
   xgCount: 5,                  // fenêtre active pour affichage xG (5 ou 10)
   modelWindow: "both",         // "5" | "10" | "both" — comparaison des modèles
   detailData: null,
@@ -1490,6 +1491,51 @@ function dashboardOpportunities(predictions = predictionsData.predictions, now =
   return output.sort((a, b) => b.candidate.edge - a.candidate.edge);
 }
 
+const HISTORY_SECTION_IDS = ["globalDashboardSection", "betsHistorySection"];
+const HISTORY_ORDER_KEY = "pf_history_section_order";
+
+function normalizeHistorySectionOrder(value) {
+  const requested = Array.isArray(value) ? value : [];
+  const order = [];
+  for (const id of [...requested, ...HISTORY_SECTION_IDS]) {
+    if (HISTORY_SECTION_IDS.includes(id) && !order.includes(id)) order.push(id);
+  }
+  return order;
+}
+
+function readHistorySectionOrder() {
+  if (state.historySectionOrder) return normalizeHistorySectionOrder(state.historySectionOrder);
+  let saved = null;
+  try { saved = JSON.parse(safeLSGet(HISTORY_ORDER_KEY) || "null"); } catch (_) {}
+  state.historySectionOrder = normalizeHistorySectionOrder(saved);
+  return state.historySectionOrder;
+}
+
+function saveHistorySectionOrder(value) {
+  state.historySectionOrder = normalizeHistorySectionOrder(value);
+  safeLSSet(HISTORY_ORDER_KEY, JSON.stringify(state.historySectionOrder));
+  return state.historySectionOrder;
+}
+
+function moveHistorySection(sectionId, direction) {
+  const order = readHistorySectionOrder();
+  const index = order.indexOf(sectionId);
+  const target = index + (direction === "up" ? -1 : 1);
+  if (index < 0 || target < 0 || target >= order.length) return order;
+  [order[index], order[target]] = [order[target], order[index]];
+  return saveHistorySectionOrder(order);
+}
+
+function historyReorderControlsHTML(sectionId, label) {
+  const order = readHistorySectionOrder();
+  const index = order.indexOf(sectionId);
+  const button = (direction, symbol, text) => {
+    const disabled = (direction === "up" && index <= 0) || (direction === "down" && index === order.length - 1);
+    return `<button type="button" class="btn mini ghost history-reorder-button" data-move-history-section="${esc(sectionId)}" data-direction="${direction}" title="${esc(text)} ${esc(label)}" aria-label="${esc(text)} ${esc(label)}" ${disabled ? "disabled" : ""}>${symbol}</button>`;
+  };
+  return `<span class="history-reorder-controls">${button("up", "↑", "Monter")}${button("down", "↓", "Descendre")}</span>`;
+}
+
 function globalDashboardHTML(predictions = predictionsData.predictions, bets = betsData.bets) {
   const predictionList = Array.isArray(predictions) ? predictions : [];
   const betList = Array.isArray(bets) ? bets : [];
@@ -1507,7 +1553,7 @@ function globalDashboardHTML(predictions = predictionsData.predictions, bets = b
     return `<div>${esc(match)} · ${esc(candidate.label)} <span class="sub">edge +${(candidate.edge * 100).toFixed(1).replace(".", ",")} %</span></div>`;
   }).join("");
   const freshness = state.lastFixturesAt ? fmtDateTime(state.lastFixturesAt) : "pas encore actualisée";
-  return `<details class="section global-dashboard" id="globalDashboardSection"><summary><b>Tableau de bord global local</b></summary>
+  return `<details class="section global-dashboard" id="globalDashboardSection"><summary><b>Tableau de bord global local</b>${historyReorderControlsHTML("globalDashboardSection", "tableau de bord")}</summary>
     <p class="hint">Synthèse des données déjà collectées sur cet appareil ; aucune analyse massive ni exclusion automatique.</p>
     ${state.dashboardAbsenceEventId ? absenceDashboardHTML(state.dashboardAbsenceEventId) : ""}
     <div class="kpi-row">${kpi(upcoming.size, "Matchs à venir chargés")}${kpi(predictionList.length, "Prédictions locales")}${kpi(opportunities.length, "Opportunités potentielles")}${kpi(openBets, "Paris ouverts")}${kpi(compositionAlerts, "Matchs avec absents connus")}${kpi(insufficient, "Données insuffisantes")}</div>
@@ -3583,7 +3629,7 @@ function betsSectionIdsForTab(tab) {
   return {
     open: ["betsOpenSection"],
     bankroll: ["betsBankrollSection", "betsOddsConfigSection"],
-    history: ["globalDashboardSection", "betsHistorySection"],
+    history: [...HISTORY_SECTION_IDS],
     model: ["betsModelSection", "backtestSection"],
   }[tab] || [];
 }
@@ -3598,7 +3644,7 @@ function goToBottomTab(tab) {
   }
   if ($("#betsView").hidden) openBetsView();
   else renderBetsView();
-  const target = { open: "#betsOpenSection", bankroll: "#betsBankrollSection", history: "#globalDashboardSection", model: "#betsModelSection" }[tab];
+  const target = tab === "history" ? `#${readHistorySectionOrder()[0]}` : ({ open: "#betsOpenSection", bankroll: "#betsBankrollSection", model: "#betsModelSection" })[tab];
   requestAnimationFrame(() => {
     const el = target && document.querySelector(target);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3800,12 +3846,19 @@ function renderBetsView() {
 
   ${globalDashboardHTML()}
 
-  <section class="section" id="betsHistorySection">
-    <h3>Historique <span class="sub">${settledAsc.length} pari(s) réglé(s) · ${stats.wins} gagné(s) / ${stats.losses} perdu(s)</span></h3>
+  <details class="section" id="betsHistorySection">
+    <summary><b>Historique <span class="sub">${settledAsc.length} pari(s) réglé(s) · ${stats.wins} gagné(s) / ${stats.losses} perdu(s)</span></b>${historyReorderControlsHTML("betsHistorySection", "historique")}</summary>
+    <div class="history-section-body">
+    <p class="hint">Réorganisez les sections avec les flèches ↑/↓ ; votre ordre est mémorisé sur cet appareil.</p>
     ${storageInfoHTML()}
     ${bets.length ? `<p style="margin:2px 0 10px"><a class="btn mini primary" href="/api/bets/export.csv" download="historique_bets.csv">Exporter tous les paris (CSV pour tableur)</a></p>` : ""}
     ${settledAsc.length ? [...settledAsc].reverse().map(betItemHTML).join("") : `<p class="hint">Aucun pari réglé pour le moment — les résultats apparaîtront ici automatiquement après les matchs.</p>`}
-  </section>`;
+    </div>
+  </details>`;
+  for (const id of readHistorySectionOrder()) {
+    const section = wrap.querySelector(`#${id}`);
+    if (section) wrap.appendChild(section);
+  }
   const visibleSections = betsSectionIdsForTab(state.bottomTab);
   for (const section of wrap.children) section.hidden = !visibleSections.includes(section.id);
   if (state.dashboardAbsenceEventId) {
@@ -4067,6 +4120,17 @@ async function init() {
   $("#betCancelBtn").addEventListener("click", () => { $("#betModal").hidden = true; });
   $("#betSaveBtn").addEventListener("click", saveRecordedBet);
   document.addEventListener("click", e => {
+    const moveHistory = e.target.closest("[data-move-history-section]");
+    if (moveHistory) {
+      e.preventDefault();
+      e.stopPropagation();
+      const sectionId = moveHistory.dataset.moveHistorySection;
+      moveHistorySection(sectionId, moveHistory.dataset.direction);
+      renderBetsView();
+      const section = document.querySelector(`#${sectionId}`);
+      if (section) section.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     const rec = e.target.closest("[data-record]");
     if (rec) { openRecordModal(rec.dataset); return; }
     const notice = e.target.closest("[data-model-notice-read]");
@@ -4136,7 +4200,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, betsSectionIdsForTab, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

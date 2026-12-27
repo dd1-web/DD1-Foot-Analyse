@@ -36,13 +36,14 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Alerte d’absence clignotante : au moins deux absents confirmés, chacun avec plus de 75 % des 450 minutes possibles sur les cinq derniers matchs terminés de leur équipe, les non-apparitions comptant pour zéro minute ; sans ce seuil, le badge reste statique. Le clic ouvre **Historique → tableau de bord**, avec les noms, motifs et minutes.
 - Configuration expérimentale `avecAbsents` : collecte paresseuse des minutes avec cache de 24 h, historique équipe avec/sans joueur et validation WOWY chronologique. Elle est inactive par défaut, ne soustrait jamais mécaniquement les xG/90 du joueur et ne s’active manuellement qu’après validation du backtest.
 - Le backtest exige aussi des matchs de test avec probabilités complètes pour la configuration candidate ; un petit sous-échantillon d’absences ne peut pas valider son activation.
+- Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les deux blocs restent repliés par défaut.
 
 ## Règle d’interface durable
 
 - Pour toute la suite de l’application, les sections et blocs d’analyse doivent être **repliables et repliés par défaut**, sans attribut `open`, pour ne pas encombrer l’écran.
 - Toute nouvelle section, tout nouveau tableau ou tout nouveau bloc d’analyse suit cette règle ; les blocs existants sont convertis progressivement sans changer leurs données.
 - Les alertes explicitement demandées peuvent rester signalées, mais leurs détails restent repliés jusqu’à consultation.
-- Onglets « Mes paris » : Bankroll et ses réglages restent dans l’onglet Bankroll ; Historique contient provisoirement le tableau de bord global local et les paris réglés. Les sections de Historique devront pouvoir être réordonnées par l’utilisateur, avec mémorisation locale de l’ordre choisi.
+- Onglets « Mes paris » : Bankroll et ses réglages restent dans l’onglet Bankroll ; Historique contient provisoirement le tableau de bord global local et les paris réglés. Les sections de Historique sont réordonnables par l’utilisateur, avec mémorisation locale de l’ordre choisi.
 
 ## Matrice des critères du MVP
 
@@ -85,7 +86,7 @@ Le endpoint `/api/backtest` fournit un hold-out chronologique v2 sur les prédic
 
 ### Phase 5 — Automatisation globale
 
-Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Un tableau de bord global local est placé provisoirement dans l’onglet Historique, avec les sections réordonnables prévues pour plus tard. L’alerte d’absence ouvre ce tableau de bord sur le match concerné. Restent à développer le tableau de bord global autonome complet et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
+Les relevés backend périodiques et les alertes de compositions existent. Les nouvelles prédictions conservent le snapshot des compositions et le backtest expose leur couverture. Un tableau de bord global local est placé provisoirement dans l’onglet Historique, avec les sections réordonnables et leur ordre mémorisé localement. L’alerte d’absence ouvre ce tableau de bord sur le match concerné. Restent à développer le tableau de bord global autonome complet et les exclusions automatiques, qui ne seront activées qu'après validation historique et activation manuelle.
 
 ### Phase 6 — Fournisseur payant
 
