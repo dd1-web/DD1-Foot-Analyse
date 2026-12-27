@@ -30,20 +30,27 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Backtest v2 : calibration en cinq tranches, intervalles approximatifs à 95 % (Wilson pour le taux observé), comparaison modèle/marché appariée, ablations hors échantillon et résultats par compétition.
 - Adaptation locale prudente : après au moins 500 prédictions settles dont 150 sur le test, le backtest peut recommander une configuration si elle améliore Brier sans dégrader Log Loss. La recommandation ne change rien automatiquement ; l’activation est manuelle, persistée dans les réglages, avec `full` par défaut.
 - Alerte de changement dans la section Modèle : configuration active et recommandation repliables, titre coloré tant que l’alerte n’est pas consultée, puis retour à la couleur normale.
+- Traçabilité bookmaker : les prédictions conservent les cotes, lignes et dates de mise à jour par bookmaker ; le backtest compare le modèle à chaque bookmaker sur des paires communes et affiche leur couverture.
+
+## Règle d’interface durable
+
+- Pour toute la suite de l’application, les sections et blocs d’analyse doivent être **repliables et repliés par défaut**, sans attribut `open`, pour ne pas encombrer l’écran.
+- Toute nouvelle section, tout nouveau tableau ou tout nouveau bloc d’analyse suit cette règle ; les blocs existants sont convertis progressivement sans changer leurs données.
+- Les alertes explicitement demandées peuvent rester signalées, mais leurs détails restent repliés jusqu’à consultation.
 
 ## Matrice des critères du MVP
 
 | Critère du cahier des charges | État actuel | Travail restant |
 |---|---|---|
 | Compétitions couvertes explicitement listées | Implémenté : `competitions.json` partagé client/serveur, avec activation/désactivation | Documenter et mesurer la couverture réelle par compétition |
-| Source et horodatage de chaque donnée | Partiel : métadonnées ajoutées aux nouvelles prédictions et cotes | Conserver les données brutes avec `retrieved_at`, `event_time` et version de métrique |
+| Source et horodatage de chaque donnée | Partiel : métadonnées brutes et bookmakers ajoutés aux nouvelles prédictions et relevés | Étendre la conservation des données brutes aux imports historiques |
 | Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
 | Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 2,5 visible ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
-| Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
+| Cotes horodatées et marge traitée | Partiel : normalisation, horodatage et bookmakers conservés dans les nouvelles prédictions | Étendre les lignes et bookmakers aux exports CSV et aux anciennes données |
 | Backtest chronologique | Partiel : hold-out v2 avec calibration, ablations appariées et recommandation activable manuellement | Ajouter les imports historiques multi-saisons, le réentraînement validé et les ablations des variables non encore couvertes |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
 | Couverture et licences documentées | Partiel : matrice initiale, usage personnel non commercial déclaré et couverture locale observable | Mesurer la couverture externe et relire les licences avant toute diffusion ou monétisation |
@@ -64,7 +71,7 @@ Les ajustements existants sont conservés. Leur apport doit être validé hors �
 
 ### Phase 3 — Cotes et value
 
-La détection de value et les paris Over/Under 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Restent à faire : traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
+La détection de value et les paris Over/Under 2,5 sont implémentés ; les autres lignes restent dans les calculs et le backtest mais sont masquées. Les nouvelles prédictions conservent les lignes, bookmakers et horodatages ; le backtest expose les métriques par bookmaker dans un bloc replié par défaut. Restent à faire : étendre cette traçabilité aux exports et aux données historiques.
 
 ### Phase 4 — Backtesting sérieux
 

@@ -108,6 +108,34 @@ class BacktestTests(unittest.TestCase):
             self.assertEqual(entry["n"], entry["config"]["n"])
         self.assertIsNotNone(test["model"]["brierCi95"][0])
 
+    def test_bookmaker_metrics_and_timestamps(self):
+        prediction = self.prediction(1)
+        observed = prediction["odds"]["observedAt"]
+        prediction["odds"]["bookmakersObservedAt"] = observed
+        prediction["odds"]["bookmakers"] = {
+            "winamax_fr": {
+                "title": "Winamax", "home": 2.1, "draw": 3.2, "away": 4.2,
+                "over": 1.9, "under": 2.1, "line": 2.5, "updated": observed,
+            }
+        }
+        records, _ = backtest.prepare_records([prediction])
+        record = records[0]
+        probability = backtest.market_probability(
+            record["odds"], "home", record["kickoff"], bookmaker="winamax_fr",
+        )
+        self.assertAlmostEqual(probability, backtest.normalised_probabilities([2.1, 3.2, 4.2])[0])
+        report = backtest.bookmaker_report(records, "full", issues=["home"])
+        self.assertIn("winamax_fr", report)
+        self.assertEqual(report["winamax_fr"]["model"]["n"], 1)
+        coverage = backtest.coverage_report([prediction], [{"tid": 17, "name": "Premier League"}])
+        self.assertEqual(coverage["competitions"][0]["withBookmakers"], 1)
+        record["odds"]["bookmakers"]["winamax_fr"]["updated"] = datetime.fromtimestamp(
+            record["kickoff"] + 1, tz=timezone.utc,
+        ).isoformat()
+        self.assertIsNone(backtest.market_probability(
+            record["odds"], "home", record["kickoff"], bookmaker="winamax_fr",
+        ))
+
     def test_deployment_requires_minimum_history(self):
         self.assertEqual(backtest.MIN_DEPLOY_TOTAL, 500)
         self.assertEqual(backtest.MIN_DEPLOY_TEST, 150)

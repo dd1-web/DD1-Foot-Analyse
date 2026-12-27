@@ -722,6 +722,26 @@ function dataSourcesForRecord() {
   return { statistics: "SofaScore", standings: "SofaScore", odds: "SofaScore" };
 }
 
+function bookmakerSnapshotForEvent(eventId) {
+  const payload = state.booksByEvent.get(eventId);
+  if (!payload || !payload.books || typeof payload.books !== "object") return null;
+  const books = {};
+  for (const [key, value] of Object.entries(payload.books)) {
+    if (!value || typeof value !== "object") continue;
+    books[key] = {
+      title: value.title || key,
+      home: value.home ?? null,
+      draw: value.draw ?? null,
+      away: value.away ?? null,
+      over: value.over ?? null,
+      under: value.under ?? null,
+      line: value.line ?? null,
+      updated: value.updated || null,
+    };
+  }
+  return Object.keys(books).length ? books : null;
+}
+
 function oddsSnapshotForEvent(eventId, observedAt = new Date().toISOString()) {
   const o = state.oddsByEvent.get(eventId);
   if (!o) return null;
@@ -735,6 +755,8 @@ function oddsSnapshotForEvent(eventId, observedAt = new Date().toISOString()) {
     ou25: o.ou25 ? { Over: o.ou25.Over ?? null, Under: o.ou25.Under ?? null } : null,
     ouLines: ouLinesOf(o),
     btts: o.btts ? { Yes: o.btts.Yes ?? null, No: o.btts.No ?? null } : null,
+    bookmakers: bookmakerSnapshotForEvent(eventId),
+    bookmakersObservedAt: (state.booksByEvent.get(eventId) || {}).observed_at || null,
   };
 }
 
@@ -832,6 +854,7 @@ async function recordPredictionForEvent(d) {
     const recordedAt = new Date().toISOString();
     predictionsData.predictions.push({
       eventId: ev.id, kickoff: ev.startTimestamp, consultedAt: recordedAt, recordedAt,
+      retrievedAt: recordedAt, eventTime: ev.startTimestamp, metricVersion: MODEL_VERSION,
       home: ev.homeTeam.name, away: ev.awayTeam.name,
       competition: compMetaOf(ev).name || "", competitionId: compIdOf(ev) || null,
       probs, settled: false,
@@ -2436,7 +2459,7 @@ function modelSectionHTML(ev, homeA, awayA) {
   const unreadNotice = modelNoticeUnread(noticeKey);
   const deployment = state.backtestReport && state.backtestReport.deployment;
   const recommendationText = deployment ? `Recommandation : ${modelConfigLabel(recommended)}${deployment.reason ? ` — ${deployment.reason}` : ""}` : "Recommandation en cours de chargement.";
-  const configDetails = `<details class="model-config-details"${unreadNotice ? " open" : ""}><summary>Configuration active : ${esc(activeLabel)}</summary><p class="hint">${esc(recommendationText)}</p></details>`;
+  const configDetails = `<details class="model-config-details"><summary>Configuration active : ${esc(activeLabel)}</summary><p class="hint">${esc(recommendationText)}</p></details>`;
   const noticeHtml = unreadNotice ? `<div class="verdict slight model-change-alert"><b>Modèle à consulter</b><br>${esc(`Configuration active : ${activeLabel}. ${recommendationText}`)} <button class="btn mini primary" data-model-notice-read="${esc(noticeKey)}">Voir</button></div>` : "";
   const winLabels = models.map(m => m.label.replace(" matchs", "")).join(" / ");
   const sub = `Fenêtres ${hasMulti ? winLabels : primary.label}`;
@@ -2893,6 +2916,7 @@ async function saveRecordedBet() {
     oddSource: oddFromSource ? (recordDraft.odds.source || "SofaScore") : "manual",
     oddObservedAt: oddFromSource ? recordDraft.odds.observedAt : createdAt,
     source: recordDraft.prob !== null ? "model" : "manual",
+    retrievedAt: createdAt, eventTime: ev.startTimestamp, metricVersion: recordDraft.modelVersion || MODEL_VERSION,
     status: "open", pnl: null, finalScore: null,
     createdAt,
   });
@@ -3223,6 +3247,11 @@ function backtestCompetitionHTML(groups) {
   return rows ? `<details><summary>Test par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Matchs</th><th>n modèle / marché</th><th>Brier modèle</th><th>Brier marché</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
 }
 
+function backtestBookmakerHTML(groups) {
+  const rows = Object.entries(groups || {}).filter(([, group]) => group && group.model && group.model.n).map(([key, group]) => `<tr><td>${esc(key)}</td><td>${group.model.n}</td><td>${group.model.brier.toFixed(3)}</td><td>${group.market.brier.toFixed(3)}</td></tr>`).join("");
+  return rows ? `<details><summary>Cotes par bookmaker — test</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Bookmaker</th><th>n</th><th>Brier modèle</th><th>Brier marché</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
+}
+
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
   const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
@@ -3231,8 +3260,8 @@ function backtestHTML(report) {
     c.unibetSnapshots ? `Unibet ${c.unibetSnapshots}` : "",
     c.polymarketSnapshots ? `Poly ${c.polymarketSnapshots}` : "",
   ].filter(Boolean).join(" · ") || "—";
-  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
-  const coverageHtml = rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
+  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.withBookmakers || 0}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
+  const coverageHtml = rows ? `<details class="backtest-coverage"><summary>Couverture locale par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Avec books</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
   const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
   const deployment = report.deployment;
   const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
@@ -3261,6 +3290,7 @@ function backtestHTML(report) {
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
     ${backtestCompetitionHTML(test.byCompetition)}
+    ${backtestBookmakerHTML(test.byBookmaker)}
     ${licenceNote}`;
 }
 
@@ -3466,7 +3496,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML });
+  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
