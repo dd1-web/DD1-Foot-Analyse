@@ -49,10 +49,10 @@ try {
   assert(!modelHtml.includes("<details open"));
   const oddsHtml = pf.oddsSectionHTML(ev, analysis, analysis);
   assert(modelHtml.includes("Plus de 2,5 buts"));
-  assert(!modelHtml.includes("Plus de 1,5 buts"));
+  assert(modelHtml.includes("Plus de 1,5 buts"));
   assert(!modelHtml.includes("Plus de 3,5 buts"));
   assert(modelHtml.includes("data-line=\"2.5\""));
-  assert(!modelHtml.includes("data-line=\"1.5\""));
+  assert(modelHtml.includes("data-line=\"1.5\""));
   assert(!modelHtml.includes("data-line=\"3.5\""));
   pf.state.activeModelConfig = "poisson";
   const poissonModelHtml = pf.modelSectionHTML(ev, analysis, analysis);
@@ -67,7 +67,7 @@ try {
   pf.state.modelNoticeSeen = "full|full";
   assert(oddsHtml.includes("Over/Under buts"));
   assert(oddsHtml.includes("data-line=\"2.5\""));
-  assert(!oddsHtml.includes("data-line=\"1.5\""));
+  assert(oddsHtml.includes("data-line=\"1.5\""));
   assert(!oddsHtml.includes("data-line=\"3.5\""));
   pf.state.booksByEvent.set(ev.id, {
     observed_at: "2026-01-01T00:00:00Z",

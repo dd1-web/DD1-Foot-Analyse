@@ -324,9 +324,10 @@ function ouLinesOf(o) {
   if (o.ouLines && typeof o.ouLines === "object" && Object.keys(o.ouLines).length) return o.ouLines;
   return o.ou25 ? { "2.5": o.ou25 } : {};
 }
-const MAX_VISIBLE_OU_LINE = 2.5;
+const VISIBLE_OU_LINES = [1.5, 2.5];
 function isVisibleOuLine(line) {
-  return Number.isFinite(Number(line)) && Number(line) === MAX_VISIBLE_OU_LINE;
+  const value = Number(line);
+  return Number.isFinite(value) && VISIBLE_OU_LINES.includes(value);
 }
 function visibleOuLinesOf(o) {
   return Object.fromEntries(Object.entries(ouLinesOf(o)).filter(([line]) => isVisibleOuLine(String(line).replace(",", "."))));
@@ -528,7 +529,7 @@ function verdictBanner(cands, quality = null) {
     const hasEdgeButNegativeEV = aboveEdge.some(c => c.ev === null || c.ev === undefined || c.ev <= 0);
     const reason = hasEdgeButNegativeEV
       ? `Des écarts ≥ ${Math.round(minEdge * 100)} % sont détectés mais l'espérance de rendement (EV) est nulle ou négative : la cote est insuffisante pour rentabiliser l'écart.`
-      : "Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, plus de 2,5 buts, les deux équipes marquent).";
+      : "Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, Over/Under 1,5 et 2,5 buts, les deux équipes marquent).";
     return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : pas de valeur nette</b><br>
       ${reason}
       <span class="v-sub">${sub}</span></div>`;
@@ -2870,7 +2871,7 @@ function openRecordModal(ds) {
   const line = ds.market === "over25" ? 2.5 : ds.line !== undefined && ds.line !== null ? Number(ds.line) : null;
   if (!isRecordableOuMarket(ds.market, line)) {
     recordDraft = null;
-    showToast("Seul Over/Under 2,5 buts peut être enregistré.");
+    showToast("Seuls Over/Under 1,5 et 2,5 buts peuvent être enregistrés.");
     return;
   }
   let prob = num(ds.prob);
@@ -2911,7 +2912,7 @@ async function saveRecordedBet() {
   const d = state.detailData;
   if (!d || !recordDraft) return;
   if (!isRecordableOuMarket(recordDraft.market, recordDraft.line)) {
-    showToast("Seul Over/Under 2,5 buts peut être enregistré.");
+    showToast("Seuls Over/Under 1,5 et 2,5 buts peuvent être enregistrés.");
     return;
   }
   const odd = num($("#betOddInput").value), stake = num($("#betStakeInput").value);
