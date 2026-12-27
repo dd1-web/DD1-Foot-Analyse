@@ -4185,6 +4185,24 @@ function backtestAdjustmentsHTML(items) {
   return `<details class="backtest-adjustments"><summary>Validation des ajustements</summary><p class="hint">Comparaison appariée sur les matchs du test chronologique : la configuration avec ajustement contre la configuration sans ajustement. Un gain Brier d’au moins ${MIN_DEPLOY_BRIER_IMPROVEMENT.toFixed(2)} et un Log Loss non dégradé sont requis ; ${MIN_DEPLOY_TEST} matchs appariés minimum pour conclure.</p><div class="table-wrap"><table class="model-table"><thead><tr><th>Axe</th><th>Matchs</th><th>Δ Brier</th><th>Δ Log Loss</th><th>Verdict</th><th>Détail</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
+function backtestReliabilityHTML(items) {
+  if (!Array.isArray(items) || !items.length) return "";
+  const preferenceLabels = { full: "full", fenetre20: "20 pondéré", egalite: "égalité", indetermine: "données insuffisantes" };
+  const metricText = (metrics, accuracy) => metrics && metrics.n && Number.isFinite(metrics.brier) && Number.isFinite(metrics.logLoss)
+    ? `${pct(accuracy)} · Brier ${metrics.brier.toFixed(3)} · Log Loss ${metrics.logLoss.toFixed(3)}`
+    : "données insuffisantes";
+  const calibrationText = bins => {
+    const rows = (bins || []).filter(bin => bin && bin.n).map(bin => `${Math.round(bin.lower * 100)}–${Math.round(bin.upper * 100)} % : n=${bin.n} · observé ${pct(bin.observedRate)}`);
+    return rows.length ? rows.join("<br>") : "données insuffisantes";
+  };
+  const rows = items.map(item => {
+    const preference = preferenceLabels[item.preferred] || item.preferred || "—";
+    const note = item.status === "ok" ? "" : " <span class=\"sub\">(échantillon indicatif)</span>";
+    return `<tr><td>${esc(item.label || item.key)}</td><td>${esc(item.matches || 0)}${note}</td><td>${metricText(item.full, item.fullVerdictAccuracy)}</td><td>${metricText(item.fenetre20, item.fenetre20VerdictAccuracy)}</td><td>${esc(preference)}</td><td><details><summary>Calibration</summary><p class="hint"><b>Full :</b><br>${calibrationText(item.fullCalibration)}<br><b>20 pondéré :</b><br>${calibrationText(item.fenetre20Calibration)}</p></details></td></tr>`;
+  }).join("");
+  return `<details class="model-reliability"><summary>Fiabilité par marché</summary><p class="hint">Sur les matchs appariés du test chronologique. La précision correspond au verdict le plus probable ; Brier et Log Loss sont plus bas quand le modèle est meilleur. Les petits échantillons restent indicatifs.</p><div class="table-wrap"><table class="model-table"><thead><tr><th>Marché</th><th>Matchs</th><th>Full : précision / Brier / Log Loss</th><th>20 pondéré : précision / Brier / Log Loss</th><th>Meilleur score</th><th>Calibration</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
   const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
@@ -4206,7 +4224,7 @@ function backtestHTML(report) {
   const canChangeModel = !autoEvolution && deployment && recommended !== activeModelConfig();
   const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${backtestAdjustmentsHTML(report.adjustmentAnalysis)}${modelExportHtml}${licenceNote}`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${fieldAuditHtml}${backtestAdjustmentsHTML(report.adjustmentAnalysis)}${backtestReliabilityHTML(report.marketReliability)}${modelExportHtml}${licenceNote}`;
   }
   const test = report.test;
   const ciText = (values, key) => values && values[key] && values[key][0] !== null
@@ -4231,6 +4249,7 @@ function backtestHTML(report) {
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
     ${backtestAdjustmentsHTML(report.adjustmentAnalysis)}
+    ${backtestReliabilityHTML(report.marketReliability)}
     ${backtestCompetitionHTML(test.byCompetition)}
     ${backtestBookmakerHTML(test.byBookmaker)}
     ${licenceNote}`;
@@ -4451,7 +4470,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

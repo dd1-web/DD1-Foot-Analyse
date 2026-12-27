@@ -44,5 +44,6 @@ jobs:
           node tests/history_order.test.js
           node tests/evolution.test.js
           node tests/window20.test.js
+          node tests/reliability.test.js
       - name: Server regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'

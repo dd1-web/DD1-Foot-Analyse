@@ -6,6 +6,12 @@ from datetime import datetime, timezone
 CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents", "fenetre20"]
 AUTO_EVOLUTION_CONFIGS = list(CONFIGS)
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
+RELIABILITY_MARKETS = [
+    {"key": "1x2", "label": "1X2", "type": "1x2", "issues": ["home", "draw", "away"]},
+    {"key": "btts", "label": "BTTS", "type": "btts", "issues": ["btts"]},
+    {"key": "ou_1.5", "label": "Over/Under 1,5", "type": "ou", "line": "1.5", "issues": ["ou_1.5_over", "ou_1.5_under"]},
+    {"key": "ou_2.5", "label": "Over/Under 2,5", "type": "ou", "line": "2.5", "issues": ["ou_2.5_over", "ou_2.5_under"]},
+]
 MIN_DEPLOY_TOTAL = 500
 MIN_DEPLOY_TEST = 150
 MIN_DEPLOY_BRIER_IMPROVEMENT = 0.01
@@ -426,6 +432,96 @@ def calibration_report(records, config, issues=None, market=False, bin_count=5, 
     return result
 
 
+def _market_records(records, config_a, config_b, market):
+    issues = market["issues"]
+    return [
+        record for record in records
+        if all(
+            valid_probability(probability_for_issue(record["probs"].get(config, {}), issue))
+            for config in (config_a, config_b)
+            for issue in issues
+        )
+    ]
+
+
+def _verdict_for_record(record, config, market):
+    probs = record["probs"].get(config, {})
+    if market["type"] == "1x2":
+        values = {issue: probability_for_issue(probs, issue) for issue in market["issues"]}
+        if not all(valid_probability(value) for value in values.values()):
+            return None
+        best = max(values.values())
+        winners = [issue for issue, value in values.items() if value == best]
+        if len(winners) != 1:
+            return None
+        actual = next((issue for issue in market["issues"] if result_for_issue(record, issue) == 1), None)
+        return (winners[0], actual) if actual else None
+    if market["type"] == "btts":
+        probability = probability_for_issue(probs, "btts")
+        actual = result_for_issue(record, "btts")
+        if not valid_probability(probability) or actual is None or probability == 0.5:
+            return None
+        return (probability > 0.5, bool(actual))
+    line = market["line"]
+    over = probability_for_issue(probs, f"ou_{line}_over")
+    under = probability_for_issue(probs, f"ou_{line}_under")
+    actual = result_for_issue(record, f"ou_{line}_over")
+    if not valid_probability(over) or not valid_probability(under) or actual is None or over == under:
+        return None
+    return (over > under, bool(actual))
+
+
+def _paired_verdict_accuracy(records, market):
+    pairs = []
+    for record in records:
+        full = _verdict_for_record(record, "full", market)
+        window = _verdict_for_record(record, "fenetre20", market)
+        if full is None or window is None:
+            continue
+        pairs.append((full[0] == full[1], window[0] == window[1]))
+    n = len(pairs)
+    return {
+        "n": n,
+        "full": sum(pair[0] for pair in pairs) / n if n else None,
+        "fenetre20": sum(pair[1] for pair in pairs) / n if n else None,
+    }
+
+
+def _reliability_preference(full_metrics, window_metrics):
+    if not full_metrics["n"] or not window_metrics["n"]:
+        return "indetermine"
+    full_key = (full_metrics["brier"], full_metrics["logLoss"])
+    window_key = (window_metrics["brier"], window_metrics["logLoss"])
+    if window_key < full_key:
+        return "fenetre20"
+    if full_key < window_key:
+        return "full"
+    return "egalite"
+
+
+def reliability_report(test):
+    result = []
+    for market in RELIABILITY_MARKETS:
+        records = _market_records(test, "full", "fenetre20", market)
+        full_metrics, window_metrics = paired_metric(records, "full", "fenetre20", issues=market["issues"])
+        verdict = _paired_verdict_accuracy(records, market)
+        result.append({
+            "key": market["key"],
+            "label": market["label"],
+            "matches": len(records),
+            "verdictMatches": verdict["n"],
+            "status": "ok" if len(records) >= MIN_DEPLOY_TEST and verdict["n"] >= MIN_DEPLOY_TEST else "indetermine",
+            "full": full_metrics,
+            "fenetre20": window_metrics,
+            "fullVerdictAccuracy": verdict["full"],
+            "fenetre20VerdictAccuracy": verdict["fenetre20"],
+            "fullCalibration": calibration_report(records, "full", issues=market["issues"]) if records else [],
+            "fenetre20Calibration": calibration_report(records, "fenetre20", issues=market["issues"]) if records else [],
+            "preferred": _reliability_preference(full_metrics, window_metrics),
+        })
+    return result
+
+
 def complete_pair_match_count(records, config_a, config_b):
     count = 0
     for record in records:
@@ -791,6 +887,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
             "deployment": deployment,
             "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
             "adjustmentAnalysis": adjustment_analysis([]),
+            "marketReliability": [],
         }
     test_count = max(1, round(len(records) * 0.3))
     test_count = min(test_count, len(records) - 2)
@@ -813,6 +910,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
             "deployment": deployment,
             "autoEvolution": automatic_evolution_decision(records, [], "full", active_config),
             "adjustmentAnalysis": adjustment_analysis([]),
+            "marketReliability": [],
         }
     selected = min(selection, key=lambda config: (selection[config]["brier"], selection[config]["logLoss"], CONFIGS.index(config)))
     issues = set()
@@ -867,6 +965,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None, active
         "deployment": deployment,
         "autoEvolution": auto_evolution,
         "adjustmentAnalysis": adjustment_analysis(test),
+        "marketReliability": reliability_report(test),
         "validPredictions": len(records),
         "invalidPredictions": invalid,
         "predictionAudit": prediction_audit,
