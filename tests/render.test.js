@@ -117,6 +117,10 @@ try {
   assert(backtestHtml.includes("Audit des champs et de l’historique"));
   assert(backtestHtml.includes("Exploitables"));
   assert(backtestHtml.includes("Dernière collecte"));
+  assert(backtestHtml.includes("Exporter pour analyse externe"));
+  assert(backtestHtml.includes("href=\"/api/backtest\""));
+  assert(backtestHtml.includes("download=\"analyse_modele.json\""));
+  assert(backtestHtml.includes("href=\"/api/predictions/export.csv\""));
   assert(backtestHtml.includes("Audit des prédictions"));
   assert(backtestHtml.includes("enregistrée après le coup d’envoi"));
   assert(backtestHtml.includes("Home vs Away"));
@@ -142,6 +146,7 @@ try {
   assert(insufficientHtml.includes("Pas assez de données"));
   assert(insufficientHtml.includes("Premier League"));
   assert(insufficientHtml.includes("Audit des prédictions"));
+  assert(insufficientHtml.includes("Exporter pour analyse externe"));
   assert(!insufficientHtml.includes("<details open"));
   const dashboardKickoff = (Date.now() + 86400000) / 1000;
   const dashboardPrediction = {
