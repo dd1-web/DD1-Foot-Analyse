@@ -46,6 +46,7 @@ try {
   pf.state.oddsByEvent.set(ev.id, odds);
   const modelHtml = pf.modelSectionHTML(ev, analysis, analysis);
   assert(!modelHtml.includes("Modèle à consulter"));
+  assert(!modelHtml.includes("<details open"));
   const oddsHtml = pf.oddsSectionHTML(ev, analysis, analysis);
   assert(modelHtml.includes("Plus de 2,5 buts"));
   assert(!modelHtml.includes("Plus de 1,5 buts"));
@@ -68,6 +69,13 @@ try {
   assert(oddsHtml.includes("data-line=\"2.5\""));
   assert(!oddsHtml.includes("data-line=\"1.5\""));
   assert(!oddsHtml.includes("data-line=\"3.5\""));
+  pf.state.booksByEvent.set(ev.id, {
+    observed_at: "2026-01-01T00:00:00Z",
+    books: { winamax_fr: { title: "Winamax", home: 2.1, draw: 3.2, away: 4.2, over: 1.9, under: 2.1, line: 2.5, updated: "2026-01-01T00:00:00Z" } },
+  });
+  const oddsSnapshot = pf.oddsSnapshotForEvent(ev.id, "2026-01-01T00:00:00Z");
+  assert.equal(oddsSnapshot.bookmakers["winamax_fr"].line, 2.5);
+  assert.equal(oddsSnapshot.bookmakersObservedAt, "2026-01-01T00:00:00Z");
   const backtestHtml = pf.backtestHTML({
     status: "ok",
     deployment: { recommendedConfig: "poisson", reason: "Gain validé sur le test" },
@@ -80,10 +88,13 @@ try {
       calibration: [{ lower: 0, upper: 0.2, n: 4, meanProbability: 0.1, observedRate: 0.25 }],
       ablation: { poisson: { n: 4, selected: { brier: 0.2 }, config: { brier: 0.3 }, deltaBrier: 0.1 } },
       byCompetition: { 17: { name: "Premier League", count: 2, model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.3 } } },
+      byBookmaker: { winamax_fr: { model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.25 } } },
     },
-    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, withBookmakers: 2, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
   assert(backtestHtml.includes("Premier League"));
+  assert(backtestHtml.includes("Couverture locale par compétition"));
+  assert(!backtestHtml.includes("<details open"));
   assert(backtestHtml.includes("full"));
   assert(backtestHtml.includes("Configuration active"));
   assert(backtestHtml.includes("Recommandation"));
@@ -96,6 +107,9 @@ try {
   assert(backtestHtml.includes("Calibration du modèle"));
   assert(backtestHtml.includes("Ablations hors échantillon"));
   assert(backtestHtml.includes("Test par compétition"));
+  assert(backtestHtml.includes("Cotes par bookmaker"));
+  assert(backtestHtml.includes("winamax_fr"));
+  assert(backtestHtml.includes("Avec books"));
   assert(backtestHtml.includes("licences"));
   const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
   assert(insufficientHtml.includes("Pas assez de données"));

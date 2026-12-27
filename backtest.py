@@ -123,9 +123,28 @@ def normalised_probabilities(values):
     return [value / total for value in inverse]
 
 
-def market_probability(odds, issue, kickoff):
+def market_probability(odds, issue, kickoff, bookmaker=None):
     if not isinstance(odds, dict):
         return None
+    if bookmaker:
+        books = odds.get("bookmakers") or {}
+        entry = books.get(bookmaker) if isinstance(books, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        observed_value = entry.get("updated") or odds.get("bookmakersObservedAt")
+        observed = parse_timestamp(observed_value)
+        if observed is None:
+            return None
+        line = entry.get("line")
+        ou_lines = {}
+        if line is not None:
+            ou_lines[str(line).replace(",", ".")] = {"Over": entry.get("over"), "Under": entry.get("under")}
+        odds = {
+            "home": entry.get("home"), "draw": entry.get("draw"), "away": entry.get("away"),
+            "ouLines": ou_lines,
+            "ou25": {"Over": entry.get("over"), "Under": entry.get("under")} if is_two_point_five(line) else None,
+            "observedAt": observed_value,
+        }
     observed = parse_timestamp(odds.get("observedAt") or odds.get("collectedAt"))
     if observed is None or observed >= kickoff:
         return None
@@ -299,7 +318,7 @@ def complete_metric(records, configs, issues=None):
     return {config: summarize_pairs(values) for config, values in pairs.items()}
 
 
-def paired_probability_pairs(records, config_a, config_b=None, issues=None, market_b=False):
+def paired_probability_pairs(records, config_a, config_b=None, issues=None, market_b=False, bookmaker=None):
     if issues is None:
         issues = BASE_ISSUES
     pairs_a, pairs_b = [], []
@@ -310,7 +329,7 @@ def paired_probability_pairs(records, config_a, config_b=None, issues=None, mark
                 continue
             value_a = probability_for_issue(record["probs"].get(config_a, {}), issue)
             if market_b:
-                value_b = market_probability(record["odds"], issue, record["kickoff"])
+                value_b = market_probability(record["odds"], issue, record["kickoff"], bookmaker=bookmaker)
             else:
                 value_b = probability_for_issue(record["probs"].get(config_b, {}), issue)
             if valid_probability(value_a) and valid_probability(value_b):
@@ -319,9 +338,27 @@ def paired_probability_pairs(records, config_a, config_b=None, issues=None, mark
     return pairs_a, pairs_b
 
 
-def paired_metric(records, config_a, config_b=None, issues=None, market_b=False):
-    pairs_a, pairs_b = paired_probability_pairs(records, config_a, config_b, issues, market_b)
+def paired_metric(records, config_a, config_b=None, issues=None, market_b=False, bookmaker=None):
+    pairs_a, pairs_b = paired_probability_pairs(records, config_a, config_b, issues, market_b, bookmaker)
     return summarize_pairs(pairs_a), summarize_pairs(pairs_b)
+
+
+def bookmaker_report(records, config, issues=None):
+    if issues is None:
+        issues = BASE_ISSUES
+    keys = set()
+    for record in records:
+        odds = record["odds"]
+        if isinstance(odds, dict) and isinstance(odds.get("bookmakers"), dict):
+            keys.update(odds["bookmakers"])
+    result = {}
+    for key in sorted(keys):
+        model_values, market_values = paired_metric(
+            records, config, issues=issues, market_b=True, bookmaker=key,
+        )
+        if model_values["n"]:
+            result[key] = {"model": model_values, "market": market_values}
+    return result
 
 
 def calibration_report(records, config, issues=None, market=False, bin_count=5, paired_market=False):
@@ -399,7 +436,7 @@ def coverage_report(predictions, competitions, snapshots=None):
     rows = {
         int(c["tid"]): {
             "tid": int(c["tid"]), "name": c.get("name", ""), "predictions": 0, "settled": 0,
-            "withOdds": 0, "withXg": 0, "snapshots": 0, "sofaSnapshots": 0,
+            "withOdds": 0, "withXg": 0, "withBookmakers": 0, "snapshots": 0, "sofaSnapshots": 0,
             "unibetSnapshots": 0, "polymarketSnapshots": 0,
             "firstPrediction": None, "lastPrediction": None,
             "firstSnapshot": None, "lastSnapshot": None,
@@ -426,6 +463,9 @@ def coverage_report(predictions, competitions, snapshots=None):
         row["settled"] += int(bool(prediction.get("settled")))
         if prediction.get("odds"):
             row["withOdds"] += 1
+        odds = prediction.get("odds") or {}
+        if prediction.get("bookmakers") or (isinstance(odds, dict) and odds.get("bookmakers")):
+            row["withBookmakers"] += 1
         quality = prediction.get("dataQuality") or {}
         if (quality.get("homeXgCoverage") or 0) > 0 or (quality.get("awayXgCoverage") or 0) > 0:
             row["withXg"] += 1
@@ -566,6 +606,7 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "calibrationMarket": calibration_report(test, selected, sorted_issues, market=True, paired_market=True),
             "ablation": ablation,
             "byCompetition": by_competition,
+            "byBookmaker": bookmaker_report(test, selected, sorted_issues),
         },
         "coverage": coverage,
     }

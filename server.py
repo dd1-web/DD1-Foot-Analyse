@@ -751,7 +751,11 @@ def poll_once(season_cache):
             with SNAP_LOCK:
                 if LAST_ODDS.get(eid) == combined:
                     continue
-                row = {"ts": int(now), "eventId": eid, "kickoff": kick, "competitionId": tid, "odds": odds}
+                row = {
+                    "ts": int(now), "eventId": eid, "kickoff": kick, "competitionId": tid,
+                    "retrievedAt": datetime.now(timezone.utc).isoformat(), "eventTime": kick,
+                    "metricVersion": "sofa-odds-1", "source": "SofaScore", "odds": odds,
+                }
                 if unibet:
                     row["unibet"] = unibet
                 if poly:
