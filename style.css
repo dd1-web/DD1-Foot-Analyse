@@ -185,6 +185,11 @@ details.section[open]>summary::before{content:"▾"}
 .hero .fav-star{position:absolute;top:10px;right:10px;margin:0;width:38px;height:38px;background:rgba(255,255,255,.05);border:1px solid var(--line)}
 
 .odds-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.odds-view-switch{display:inline-flex;gap:3px;margin:0 0 10px;padding:3px;background:var(--bg2);border:1px solid var(--line-soft);border-radius:9px}
+.odds-view-btn{border:0;background:transparent;color:var(--muted);font-size:11px;font-weight:700;padding:4px 9px;border-radius:6px;cursor:pointer}
+.odds-view-btn.active{background:var(--card2);color:var(--txt)}
+.odds-view-btn:focus-visible{outline:2px solid var(--cyan)}
+.odds-opening-note{margin:0 0 10px}
 .odd-big{background:var(--bg2);border:1px solid var(--line);border-radius:13px;padding:10px 6px 8px;text-align:center}
 .odd-big .lbl{font-size:10px;font-weight:800;letter-spacing:.6px;color:var(--muted)}
 .odd-big .val{font-size:21px;font-weight:900;font-variant-numeric:tabular-nums;margin-top:2px}

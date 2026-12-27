@@ -83,6 +83,7 @@ const state = {
   dashboardAbsenceEventId: null,
   dashboardAbsenceOpen: false,
   movesByEvent: new Map(),     // eventId -> mouvements de cotes relevés par le serveur
+  oddsViewByEvent: new Map(),
   storageInfo: null,           // tailles + compteurs des fichiers collectés (/api/storage)
   backtestReport: null,
   betsDataLoaded: false,
@@ -2812,20 +2813,23 @@ async function loadDetail(id, baseEvent) {
   startDetailTimers();
 }
 
-function renderDetail() {
-  const d = state.detailData;
-  if (!d) return;
+function detailSectionsHTML(d) {
   const { ev } = d;
-  $("#detailContent").innerHTML =
-    heroHTML(ev, d.positions) +
-    weatherSectionHTML(ev, d.weather) +
+  return heroHTML(ev, d.positions) +
     oddsSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
     booksSectionHTML(ev) +
     modelSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
     xgSectionHTML(ev, d.homeAnalysis, d.awayAnalysis) +
     lineupsSectionHTML(ev, d.lineups) +
     h2hSectionHTML(ev, d.h2h) +
-    infoSectionHTML(ev, d.refCards);
+    infoSectionHTML(ev, d.refCards) +
+    weatherSectionHTML(ev, d.weather);
+}
+
+function renderDetail() {
+  const d = state.detailData;
+  if (!d) return;
+  $("#detailContent").innerHTML = detailSectionsHTML(d);
   bindFavStars($("#detailView"));
 }
 
@@ -2902,18 +2906,24 @@ function startDetailTimers() {
     if (!after || state.detailEventId !== id) return;
     updateOddsSections(before, after);
     const stamp = document.querySelector("[data-odds-updated]");
-    if (stamp) stamp.textContent = `SofaScore · relevée ${fmtDateTime(after.collectedAt)} · actualisation 10 min`;
+    if (stamp && state.oddsViewByEvent.get(id) !== "open") stamp.textContent = `SofaScore · relevée ${fmtDateTime(after.collectedAt)} · actualisation 10 min`;
   };
   state.oddsTimer = setInterval(maybeRefresh, REFRESH_INTERVAL);
+}
+
+function replaceOddsBox() {
+  const box = document.querySelector("[data-odds-box]");
+  if (!box || !state.detailData) return false;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = oddsSectionHTML(state.detailData.ev, state.detailData.homeAnalysis, state.detailData.awayAnalysis);
+  box.parentElement.replaceChild(tmp.firstElementChild, box);
+  return true;
 }
 
 function updateOddsSections(before, after) {
   const box = document.querySelector("[data-odds-box]");
   if (box) {
-    const tmp = document.createElement("div");
-    tmp.innerHTML = oddsSectionHTML(state.detailData.ev, state.detailData.homeAnalysis, state.detailData.awayAnalysis);
-    const parent = box.parentElement;
-    parent.replaceChild(tmp.firstElementChild, box);
+    replaceOddsBox();
     /* flash des cotes modifiées */
     if (before) {
       document.querySelectorAll("[data-odds-box] .odd-big, [data-odds-box] .m-line").forEach(() => {});
@@ -2948,10 +2958,28 @@ function oddValueClass(edge, minEdge) {
   return "";
 }
 
+function openingOddsForEvent(eventId) {
+  const mv = state.movesByEvent.get(Number(eventId));
+  const open = mv && mv.openOdds;
+  if (!open) return null;
+  const ou25 = { Over: num(open.over), Under: num(open.under) };
+  return {
+    home: num(open.home), draw: num(open.draw), away: num(open.away),
+    dc: null,
+    btts: { Yes: num(open.bttsYes), No: num(open.bttsNo) },
+    ou25,
+    ouLines: ou25.Over || ou25.Under ? { "2.5": ou25 } : {},
+    change: {},
+  };
+}
+
 function oddsSectionHTML(ev, homeA, awayA) {
-  const o = state.oddsByEvent.get(ev.id);
-  const stamp = `<span class="sub" data-odds-updated>${o ? `SofaScore · relevée ${esc(fmtDateTime(o.collectedAt))} · actualisation 10 min` : ""}</span>`;
-  if (!o) {
+  const current = state.oddsByEvent.get(ev.id);
+  const opening = openingOddsForEvent(ev.id);
+  const isOpening = !!opening && state.oddsViewByEvent.get(ev.id) === "open";
+  const o = isOpening ? opening : current;
+  const stamp = `<span class="sub" data-odds-updated>${!current ? "" : isOpening ? "Premier relevé serveur · comparaison" : `SofaScore · relevée ${esc(fmtDateTime(current.collectedAt))} · actualisation 10 min`}</span>`;
+  if (!current) {
     return `<div class="section" data-odds-box><h3>Cotes <span class="sub">source unique indicative</span></h3>
       <p class="hint">Les cotes de ce match ne sont pas encore disponibles dans le flux.</p></div>`;
   }
@@ -2963,7 +2991,7 @@ function oddsSectionHTML(ev, homeA, awayA) {
     try {
       const model = activeModelFor(homeA, awayA, { ev });
       if (model) {
-        const fair = impliedProbs([o.home, o.draw, o.away]);
+        const fair = impliedProbs([current.home, current.draw, current.away]);
         if (fair[0] !== null) modelEdges.home = model.home - fair[0];
         if (fair[1] !== null) modelEdges.draw = model.draw - fair[1];
         if (fair[2] !== null) modelEdges.away = model.away - fair[2];
@@ -2971,17 +2999,27 @@ function oddsSectionHTML(ev, homeA, awayA) {
     } catch (_) { /* modèle indisponible */ }
   }
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
+  const viewSwitch = opening ? `<div class="odds-view-switch" role="group" aria-label="Cotes affichées">
+    <button type="button" class="odds-view-btn${!isOpening ? " active" : ""}" data-odds-view="current" data-odds-event="${ev.id}" aria-pressed="${!isOpening}">Actuelles</button>
+    <button type="button" class="odds-view-btn${isOpening ? " active" : ""}" data-odds-view="open" data-odds-event="${ev.id}" aria-pressed="${isOpening}" title="Premier relevé enregistré par le serveur, pas l’ouverture officielle du bookmaker">Ouverture*</button>
+  </div>` : "";
+  const openingNote = isOpening ? `<p class="hint odds-opening-note">* Premier relevé serveur, pas l’ouverture officielle du bookmaker. Le modèle reste sur les cotes actuelles.</p>` : "";
+  const changeFor = (currentValue, openValue, sourceKey) => {
+    if (!isOpening) return (current.change && current.change[sourceKey]) || 0;
+    if (typeof currentValue === "number" && typeof openValue === "number" && currentValue > 0 && openValue > 0) return (currentValue / openValue - 1) * 100;
+    return 0;
+  };
   const big = (key, lbl, val, ch, pr, recAttr, valueClass) => `
     <div class="odd-big${recAttr ? " recordable" : ""}${valueClass ? " " + valueClass : ""}" data-odd-key="${key}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}>
       <div class="lbl">${lbl}</div><div class="val">${val !== null && val !== undefined ? val.toFixed(2) : "—"}</div>
-      <span class="mv ${ch < 0 ? "down" : ch > 0 ? "up" : ""}">${ch < 0 ? "▼ en baisse" : ch > 0 ? "▲ en hausse" : ""}</span>
+      <span class="mv ${ch < 0 ? "down" : ch > 0 ? "up" : ""}">${ch < 0 ? `▼ ${isOpening ? "depuis l’ouverture" : "en baisse"}` : ch > 0 ? `▲ ${isOpening ? "depuis l’ouverture" : "en hausse"}` : ""}</span>
       ${pr !== null && pr !== undefined ? `<div class="prob">${pct(pr)} implicite</div>` : ""}
     </div>`;
   const mline = (lbl, val, ch, recAttr) => `<div class="m-line${recAttr ? " recordable" : ""}" ${recAttr || ""} ${recAttr ? 'title="Cliquer pour enregistrer un pari"' : ""}><span>${lbl}</span><span><b>${val !== null && val !== undefined ? val.toFixed(2) : "—"}</b><span class="mv ${ch < 0 ? "down" : ch > 0 ? "up" : ""}">${ch < 0 ? "▼" : ch > 0 ? "▲" : ""}</span></span></div>`;
 
   const mvU = state.movesByEvent.get(ev.id);
   const poly = mvU && mvU.latestPoly;
-  const polyHTML = poly ? `<div class="market-box poly-box"><div class="m-title">Référence marché — Polymarket <span>(probabilités tradées, pas un bookmaker)</span></div><div class="prob-legend" style="font-size:12.5px;margin-top:2px"><span>1 : ${poly.home ? pct(poly.home) : "—"}</span><span>N : ${poly.draw ? pct(poly.draw) : "—"}</span><span>2 : ${poly.away ? pct(poly.away) : "—"}</span></div><div class="prob-note">Cotes justes estimées par le marché : ${[poly.home, poly.draw, poly.away].map(p => p ? (1 / p).toFixed(2) : "—").join(" / ")}</div></div>` : "";
+  const polyHTML = poly && !isOpening ? `<div class="market-box poly-box"><div class="m-title">Référence marché — Polymarket <span>(probabilités tradées, pas un bookmaker)</span></div><div class="prob-legend" style="font-size:12.5px;margin-top:2px"><span>1 : ${poly.home ? pct(poly.home) : "—"}</span><span>N : ${poly.draw ? pct(poly.draw) : "—"}</span><span>2 : ${poly.away ? pct(poly.away) : "—"}</span></div><div class="prob-note">Cotes justes estimées par le marché : ${[poly.home, poly.draw, poly.away].map(p => p ? (1 / p).toFixed(2) : "—").join(" / ")}</div></div>` : "";
   const probBar = (probs[0] !== null && probs[0] !== undefined)
     ? `<div class="prob-bar">
          <i style="width:${(probs[0] || 0) * 100}%;background:linear-gradient(90deg,#16a34a,#84cc16)"></i>
@@ -2993,7 +3031,9 @@ function oddsSectionHTML(ev, homeA, awayA) {
 
   return `<section class="section" data-odds-box>
     <h3>Cotes du marché ${stamp}</h3>
+    ${viewSwitch}
     <p class="hint">▼ cote en baisse (probabilité en hausse) · ▲ cote en hausse. <span style="color:#4ade80">● vert</span> = value selon le modèle · <span style="color:#f87171">● rouge</span> = à éviter. Rafraîchissement auto toutes les 10 min si « Cotes live » activé.</p>
+    ${openingNote}
     <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
       <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
         <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
@@ -3002,24 +3042,26 @@ function oddsSectionHTML(ev, homeA, awayA) {
       </div>
     </details>
     <div class="odds-grid">
-      ${big("1x2_1", "1 — DOMICILE", o.home, o.change["1x2_1"] || 0, probs[0], o.home && isPreMatchEvent(ev) ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, oddValueClass(modelEdges.home, minEdge))}
-      ${big("1x2_X", "N — NUL", o.draw, o.change["1x2_X"] || 0, probs[1], o.draw && isPreMatchEvent(ev) ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, oddValueClass(modelEdges.draw, minEdge))}
-      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, o.change["1x2_2"] || 0, probs[2], o.away && isPreMatchEvent(ev) ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, oddValueClass(modelEdges.away, minEdge))}
+      ${big("1x2_1", "1 — DOMICILE", o.home, changeFor(current.home, opening && opening.home, "1x2_1"), probs[0], !isOpening && o.home && isPreMatchEvent(ev) ? recAttrs("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o.home, null, null) : null, isOpening ? null : oddValueClass(modelEdges.home, minEdge))}
+      ${big("1x2_X", "N — NUL", o.draw, changeFor(current.draw, opening && opening.draw, "1x2_X"), probs[1], !isOpening && o.draw && isPreMatchEvent(ev) ? recAttrs("1x2", "X", "Match nul (N)", o.draw, null, null) : null, isOpening ? null : oddValueClass(modelEdges.draw, minEdge))}
+      ${big("1x2_2", "2 — EXTÉRIEUR", o.away, changeFor(current.away, opening && opening.away, "1x2_2"), probs[2], !isOpening && o.away && isPreMatchEvent(ev) ? recAttrs("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o.away, null, null) : null, isOpening ? null : oddValueClass(modelEdges.away, minEdge))}
     </div>
     ${polyHTML}
     ${probBar}
     <div class="odds-row2">
       <div class="market-box"><div class="m-title">Over/Under buts</div>
-        ${Object.entries(visibleOuLinesOf(o)).map(([line, odds]) => {
+        ${Object.entries(visibleOuLinesOf(current)).map(([line, currentLine]) => {
           const label = line.replace(".", ",");
-          const change = side => o.change[`ou_${line}_${side}`] ?? (line === "2.5" ? o.change[`ou_${side}`] : 0);
-          return `${mline(`Plus de ${label}`, odds.Over, change("Over"), odds.Over && isPreMatchEvent(ev) ? recAttrs("ou", "over", `Plus de ${label} buts`, odds.Over, null, null, line) : null)}
-          ${mline(`Moins de ${label}`, odds.Under, change("Under"), odds.Under && isPreMatchEvent(ev) ? recAttrs("ou", "under", `Moins de ${label} buts`, odds.Under, null, null, line) : null)}`;
+          const odds = isOpening ? (ouLinesOf(o)[line] || {}) : currentLine;
+          const change = side => changeFor(currentLine[side], odds[side], `ou_${line}_${side}`);
+          const record = (side, odd) => !isOpening && odd && isPreMatchEvent(ev) ? recAttrs("ou", side, `${side === "over" ? "Plus" : "Moins"} de ${label} buts`, odd, null, null, line) : null;
+          return `${mline(`Plus de ${label}`, odds.Over, change("Over"), record("over", odds.Over))}
+          ${mline(`Moins de ${label}`, odds.Under, change("Under"), record("under", odds.Under))}`;
         }).join("")}
       </div>
       <div class="market-box"><div class="m-title">Les deux équipes marquent</div>
-        ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes && isPreMatchEvent(ev) ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
-        ${mline("Non", o.btts && o.btts["No"], o.change["btts_No"] || 0, o.btts && o.btts.No && isPreMatchEvent(ev) ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
+        ${mline("Oui", o.btts && o.btts["Yes"], changeFor(current.btts && current.btts.Yes, o.btts && o.btts.Yes, "btts_Yes"), !isOpening && o.btts && o.btts.Yes && isPreMatchEvent(ev) ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
+        ${mline("Non", o.btts && o.btts["No"], changeFor(current.btts && current.btts.No, o.btts && o.btts.No, "btts_No"), !isOpening && o.btts && o.btts.No && isPreMatchEvent(ev) ? recAttrs("btts", "no", "Les 2 équipes marquent (non)", o.btts.No, null, null) : null)}
       </div>
     </div>
     ${o.dc ? `<div class="market-box" style="margin-top:8px"><div class="m-title">Double chance</div>
@@ -4393,6 +4435,15 @@ async function init() {
   $("#betCancelBtn").addEventListener("click", () => { $("#betModal").hidden = true; });
   $("#betSaveBtn").addEventListener("click", saveRecordedBet);
   document.addEventListener("click", e => {
+    const oddsView = e.target.closest("[data-odds-view]");
+    if (oddsView) {
+      e.preventDefault();
+      e.stopPropagation();
+      const eventId = Number(oddsView.dataset.oddsEvent);
+      state.oddsViewByEvent.set(eventId, oddsView.dataset.oddsView === "open" ? "open" : "current");
+      if (state.detailData && state.detailData.ev.id === eventId) replaceOddsBox();
+      return;
+    }
     const moveHistory = e.target.closest("[data-move-history-section]");
     if (moveHistory) {
       e.preventDefault();
@@ -4475,7 +4526,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML, openingOddsForEvent, detailSectionsHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -64,6 +64,36 @@ try {
   pf.state.movesByEvent.set(ev.id, { moveOpenPct: { home: 14.2, draw: 3, away: 2 }, move30Pct: {} });
   assert(!pf.matchCardHTML(ev).includes("move-chip"));
   pf.state.movesByEvent.delete(ev.id);
+  pf.state.movesByEvent.set(ev.id, {
+    openOdds: { home: 2.5, draw: 3.5, away: 4.5, over: 2.0, under: 1.9, bttsYes: 1.7, bttsNo: 2.2 },
+    latestOdds: { home: 2.0, draw: 3.0, away: 4.0 },
+  });
+  pf.state.oddsViewByEvent.delete(ev.id);
+  const currentFirstHtml = pf.oddsSectionHTML(ev, analysis, analysis);
+  assert(currentFirstHtml.indexOf('data-odds-view="current"') < currentFirstHtml.indexOf('data-odds-view="open"'));
+  assert(currentFirstHtml.includes('data-odds-view="current" data-odds-event="42" aria-pressed="true"'));
+  assert(currentFirstHtml.includes('<div class="val">2.00'));
+  assert(!currentFirstHtml.includes("Premier relevé serveur · comparaison"));
+  const openingOdds = pf.openingOddsForEvent(ev.id);
+  assert.equal(openingOdds.home, 2.5);
+  assert.equal(openingOdds.ouLines["2.5"].Over, 2.0);
+  const modelBeforeOpening = pf.modelSectionHTML(ev, analysis, analysis);
+  pf.state.oddsViewByEvent.set(ev.id, "open");
+  const openingHtml = pf.oddsSectionHTML(ev, analysis, analysis);
+  assert(openingHtml.includes("Premier relevé serveur · comparaison"));
+  assert(openingHtml.includes('<div class="val">2.50'));
+  assert(openingHtml.includes("▼ depuis l’ouverture"));
+  assert(!openingHtml.includes("data-record="));
+  assert(!openingHtml.includes("odd-value-fav"));
+  assert(!openingHtml.includes("odd-value-avoid"));
+  assert.equal(pf.modelSectionHTML(ev, analysis, analysis), modelBeforeOpening);
+  assert(openingHtml.includes("Plus de 1,5"));
+  pf.state.oddsViewByEvent.delete(ev.id);
+  pf.state.movesByEvent.delete(ev.id);
+  assert(!pf.oddsSectionHTML(ev, analysis, analysis).includes("odds-view-switch"));
+  pf.state.oddsByEvent.delete(ev.id);
+  assert(pf.oddsSectionHTML(ev, analysis, analysis).includes("ne sont pas encore disponibles"));
+  pf.state.oddsByEvent.set(ev.id, odds);
   const modelHtml = pf.modelSectionHTML(ev, analysis, analysis);
   assert(!modelHtml.includes("Modèle à consulter"));
   assert(!modelHtml.includes("<details open"));
@@ -227,6 +257,19 @@ try {
   assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection", "exportsSection"]);
   assert(!pf.betsSectionIdsForTab("history").includes("betsBankrollSection"));
   assert.deepEqual(pf.betsSectionIdsForTab("bankroll"), ["betsBankrollSection", "betsOddsConfigSection"]);
+  const previousDetailData = pf.state.detailData;
+  const detailEv = { ...ev, referee: { id: 7, name: "Arbitre Test", games: 10, yellowCards: 20, redCards: 2 } };
+  pf.state.detailData = {
+    ...previousDetailData,
+    ev: detailEv,
+    weather: { temp: 20, precip: 10, code: 0, wind: 5, humidity: 50 },
+  };
+  const detailHtml = pf.detailSectionsHTML(pf.state.detailData);
+  const refereeIndex = detailHtml.indexOf("Arbitre Test");
+  const weatherIndex = detailHtml.indexOf("Météo au coup d'envoi");
+  assert(refereeIndex >= 0);
+  assert(weatherIndex > refereeIndex);
+  pf.state.detailData = previousDetailData;
   console.log("multi-line render tests: OK");
 } catch (err) {
   console.error(err);
