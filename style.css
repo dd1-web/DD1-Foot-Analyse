@@ -135,6 +135,7 @@ main{max-width:1120px;margin:0 auto;padding:6px 16px 20px}
 .absent-alert{animation:alertBlink .9s ease-in-out infinite}
 .move-chip{display:inline-flex;align-items:center;font-size:10.5px;font-weight:800;color:#fca5a5;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.35);border-radius:999px;padding:2px 8px;margin-right:4px}
 .move-chip.rapid{color:#fcd34d;background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.4)}
+.move-odd{font-size:9px;margin-right:2px;opacity:.85}
 /* Alerte écart Unibet significatif (>= 5 %) : rouge clignotant, sinon rien n'est visible */
 @keyframes alertBlink{0%,100%{opacity:1}50%{opacity:.4}}
 .unibet-alert{display:inline-flex;align-items:center;font-size:10.5px;font-weight:900;letter-spacing:.3px;color:#fff;background:linear-gradient(92deg,#dc2626,#b91c1c);border:1px solid #f87171;border-radius:999px;padding:2px 9px;margin-right:4px;animation:alertBlink .8s ease-in-out infinite}

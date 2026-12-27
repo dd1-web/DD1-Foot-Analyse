@@ -44,6 +44,26 @@ try {
     awayAnalysis20: null,
   };
   pf.state.oddsByEvent.set(ev.id, odds);
+  for (const [key, label] of [["home", "1"], ["draw", "N"], ["away", "2"]]) {
+    pf.state.movesByEvent.set(ev.id, {
+      moveOpenPct: { home: -2, draw: -3, away: -4, [key]: -14.2 },
+      move30Pct: {},
+    });
+    const moveCardHtml = pf.matchCardHTML(ev);
+    assert(moveCardHtml.includes(`<b class="move-odd">${label}</b> ▼ -14 % depuis l'ouverture`));
+    assert(!moveCardHtml.includes("<details open"));
+  }
+  pf.state.movesByEvent.set(ev.id, {
+    moveOpenPct: { home: -2, draw: -3, away: -4 },
+    move30Pct: { home: -1, draw: -6.2, away: -2 },
+  });
+  const rapidMoveCardHtml = pf.matchCardHTML(ev);
+  assert(rapidMoveCardHtml.includes('<b class="move-odd">N</b> ▼ -6 % en ~30 min'));
+  pf.state.movesByEvent.set(ev.id, { moveOpenPct: { home: null }, move30Pct: {} });
+  assert(!pf.matchCardHTML(ev).includes("move-chip"));
+  pf.state.movesByEvent.set(ev.id, { moveOpenPct: { home: 14.2, draw: 3, away: 2 }, move30Pct: {} });
+  assert(!pf.matchCardHTML(ev).includes("move-chip"));
+  pf.state.movesByEvent.delete(ev.id);
   const modelHtml = pf.modelSectionHTML(ev, analysis, analysis);
   assert(!modelHtml.includes("Modèle à consulter"));
   assert(!modelHtml.includes("<details open"));
