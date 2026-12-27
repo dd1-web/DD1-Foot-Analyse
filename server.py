@@ -16,6 +16,7 @@ import csv
 import gzip
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -957,6 +958,134 @@ def predictions_to_csv(data):
     return out.getvalue()
 
 
+def _csv_json_cell(row, key):
+    value = (row.get(key) or "").strip()
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} doit contenir un JSON valide") from exc
+
+
+def _csv_paris_timestamp(value):
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        numeric = float(text)
+    except ValueError:
+        numeric = None
+    if numeric is not None:
+        if not math.isfinite(numeric):
+            raise ValueError("consultee_le doit être une date valide")
+        try:
+            return datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError("consultee_le doit être une date valide") from exc
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("consultee_le doit être une date valide") from exc
+    if dt.tzinfo is None:
+        if ZoneInfo is None:
+            raise ValueError("fuseau Europe/Paris indisponible pour le CSV")
+        try:
+            dt = dt.replace(tzinfo=ZoneInfo("Europe/Paris"))
+        except Exception as exc:
+            raise ValueError("fuseau Europe/Paris indisponible pour le CSV") from exc
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def _csv_kickoff(value):
+    text = (value or "").strip()
+    if not text:
+        raise ValueError("coup_envoi_timestamp est obligatoire")
+    try:
+        number = float(text)
+    except ValueError as exc:
+        raise ValueError("coup_envoi_timestamp doit être numérique") from exc
+    if not math.isfinite(number):
+        raise ValueError("coup_envoi_timestamp doit être numérique")
+    return int(number) if number.is_integer() else number
+
+
+def _csv_event_id(value):
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return text
+
+
+def prediction_from_csv_row(row):
+    required = ("event_id", "coup_envoi_timestamp", "consultee_le", "probas_modele")
+    missing = [key for key in required if not (row.get(key) or "").strip()]
+    if missing:
+        raise ValueError("champs obligatoires manquants : " + ", ".join(missing))
+    status = (row.get("reglee") or "non").strip().lower()
+    if status not in ("oui", "non", "yes", "no", "true", "false", "1", "0"):
+        raise ValueError("reglee doit être oui ou non")
+    odds = _csv_json_cell(row, "cotes") or {}
+    if not isinstance(odds, dict):
+        raise ValueError("cotes doit contenir un objet JSON")
+    bookmakers = _csv_json_cell(row, "bookmakers")
+    if bookmakers is not None:
+        odds["bookmakers"] = bookmakers
+    bookmakers_observed = (row.get("bookmakers_observees") or "").strip()
+    if bookmakers_observed:
+        odds["bookmakersObservedAt"] = bookmakers_observed
+    model_config = _csv_json_cell(row, "modele_parametres")
+    if not isinstance(model_config, dict):
+        model_config = {}
+    active_config = (row.get("modele_config") or "").strip()
+    if not model_config.get("activeConfig") and active_config:
+        model_config["activeConfig"] = active_config
+    if not model_config.get("activeConfig"):
+        model_config["activeConfig"] = "full"
+    record = {
+        "eventId": _csv_event_id(row.get("event_id")),
+        "home": row.get("domicile") or "",
+        "away": row.get("exterieur") or "",
+        "competition": row.get("ligue") or "",
+        "kickoff": _csv_kickoff(row.get("coup_envoi_timestamp")),
+        "consultedAt": _csv_paris_timestamp(row.get("consultee_le")),
+        "settled": status in ("oui", "yes", "true", "1"),
+        "finalScore": row.get("score_final") or "",
+        "modelConfig": model_config,
+        "modelVersion": row.get("modele_version") or "",
+        "probs": _csv_json_cell(row, "probas_modele"),
+        "dataQuality": _csv_json_cell(row, "qualite_donnees"),
+        "composition": _csv_json_cell(row, "composition"),
+        "absenceImpact": _csv_json_cell(row, "absence_modele"),
+        "odds": odds,
+    }
+    for key, column in (("results", "resultats"), ("brier", "brier")):
+        value = _csv_json_cell(row, column)
+        if value is not None:
+            record[key] = value
+    return record
+
+
+def predictions_from_csv(text):
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=";")
+    if not reader.fieldnames:
+        raise ValueError("en-tête CSV manquant")
+    required = {"event_id", "coup_envoi_timestamp", "consultee_le", "probas_modele"}
+    missing = sorted(required.difference(reader.fieldnames))
+    if missing:
+        raise ValueError("colonnes CSV manquantes : " + ", ".join(missing))
+    records, errors = [], []
+    for index, row in enumerate(reader):
+        try:
+            records.append(prediction_from_csv_row(row))
+        except (TypeError, ValueError, csv.Error) as exc:
+            errors.append({"index": index, "eventId": row.get("event_id"), "reason": str(exc)})
+    return records, errors
+
+
 def validate_prediction_import(record):
     if not isinstance(record, dict):
         raise ValueError("chaque prédiction doit être un objet JSON")
@@ -1179,7 +1308,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             if length <= 0:
                 raise ValueError("fichier vide")
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw = self.rfile.read(length)
+            content_type = self.headers.get("Content-Type", "").lower()
+            is_csv = "csv" in content_type or raw.lstrip().startswith(b"event_id;") or raw.startswith(b"\xef\xbb\xbfevent_id;")
+            parse_errors = []
+            if is_csv:
+                records, parse_errors = predictions_from_csv(raw.decode("utf-8-sig"))
+                data = {"predictions": records}
+            else:
+                data = json.loads(raw.decode("utf-8") or "{}")
             if not isinstance(data, dict) or not isinstance(data.get("predictions"), list):
                 raise ValueError("format invalide : predictions doit être une liste")
             with PREDICTIONS_LOCK:
@@ -1191,6 +1328,9 @@ class Handler(SimpleHTTPRequestHandler):
                 except FileNotFoundError:
                     existing = []
                 merged, stats = merge_prediction_import(existing, data["predictions"])
+                if parse_errors:
+                    stats["invalid"] += len(parse_errors)
+                    stats["errors"] = (parse_errors + stats["errors"])[:50]
                 if stats["imported"]:
                     if PREDICTIONS_FILE.exists():
                         shutil.copy2(PREDICTIONS_FILE, PREDICTIONS_FILE.with_name(PREDICTIONS_FILE.name + ".bak"))

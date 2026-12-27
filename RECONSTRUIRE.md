@@ -344,7 +344,7 @@ relevé et d'observation. Les analyses rétrospectives ne créent pas de prédic
 
 L’onglet **Modèle → Collecte et import de données** fournit [`IMPORT.md`](IMPORT.md) et
 [`import_predictions_template.json`](import_predictions_template.json) pour préparer un import
-manuel, y compris de matchs déjà settled. L’import fusionne par `eventId`, refuse les dates
+manuel en JSON ou CSV, y compris de matchs déjà settled. L’import fusionne par `eventId`, refuse les dates
 post-coup d’envoi et conserve une sauvegarde locale ; il ne lance aucune collecte automatique.
 
 ### Export CSV (`GET /api/bets/export.csv`)

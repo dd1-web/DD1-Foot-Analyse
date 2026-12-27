@@ -42,7 +42,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Sections de Historique réordonnables avec les flèches ↑/↓, ordre normalisé et mémorisé localement sur l’appareil ; les blocs restent repliés par défaut.
 - Section **Exports et traçabilité** réordonnable et repliable : export CSV des paris enrichi et export CSV des prédictions avec probabilités, sources, bookmakers, lignes, horodatages et snapshots disponibles.
 - Audit local par compétition dans un bloc replié : absents, 1X2, BTTS, Over/Under, historique exploitable selon les règles temporelles et dernière collecte ; les licences restent à valider manuellement.
-- Collecte et import manuel dans l’onglet **Modèle → Collecte et import de données** : guide [`IMPORT.md`](IMPORT.md), template [`import_predictions_template.json`](import_predictions_template.json), fusion par `eventId`, ignor des doublons, refus des dates post-coup d’envoi et sauvegarde `predictions.json.bak`. Aucun import historique n’est lancé automatiquement.
+- Collecte et import manuel dans l’onglet **Modèle → Collecte et import de données** : guide [`IMPORT.md`](IMPORT.md), template [`import_predictions_template.json`](import_predictions_template.json), import JSON ou CSV avec fusion par `eventId`, ignor des doublons, refus des dates post-coup d’envoi et sauvegarde `predictions.json.bak`. Aucun import historique n’est lancé automatiquement.
 - Exclusions automatiques de sécurité : une prédiction sans qualité xG, avec couverture inférieure à 50 % ou avec moins de 5 matchs pour une équipe ne génère aucune opportunité automatique. Les prédictions restent conservées pour le backtest et ne sont pas réécrites.
 
 ## Règle d’interface durable
@@ -77,7 +77,7 @@ La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions son
 
 ### Phase 1 — Prototype statistique gratuit
 
-La base Poisson et les fiches de match existent. Le guide [`IMPORT.md`](IMPORT.md), le template JSON et l’import manuel des prédictions sont disponibles dans **Modèle → Collecte et import de données**. Le travail restant est la validation reproductible des imports bruts multi-saisons et la conservation des instantanés de données, sans collecte automatique.
+La base Poisson et les fiches de match existent. Le guide [`IMPORT.md`](IMPORT.md), le template JSON et l’import manuel des prédictions en JSON ou CSV sont disponibles dans **Modèle → Collecte et import de données**. Le travail restant est la validation reproductible des imports bruts multi-saisons et la conservation des instantanés de données, sans collecte automatique.
 
 ### Phase 2 — Ajustements
 

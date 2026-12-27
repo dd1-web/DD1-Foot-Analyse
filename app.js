@@ -3779,15 +3779,15 @@ function pnlSparkline(betsAsc) {
   </svg>`;
 }
 function modelImportSectionHTML() {
-  const controls = BETS_URL ? `<label class="modal-field" style="margin-top:10px">Fichier JSON à importer
-      <input id="importPredictionsFile" type="file" accept=".json,application/json"></label>
+  const controls = BETS_URL ? `<label class="modal-field" style="margin-top:10px">Fichier JSON ou CSV à importer
+      <input id="importPredictionsFile" type="file" accept=".json,.csv,application/json,text/csv"></label>
     <button class="btn mini primary" data-import-predictions="1" style="margin-top:8px">Importer le fichier</button>
     <p id="importPredictionsStatus" class="hint"></p>` : `<p class="hint">L’import nécessite le serveur local actif.</p>`;
   return `<details class="section model-import-section" id="modelImportSection">
     <summary><b>Collecte et import de données</b></summary>
     <div class="history-section-body">
       <p class="hint">Pour enrichir le backtest, conserve pour chaque match son identifiant, ses équipes, sa compétition, son coup d’envoi, son score et ses sources. Un score brut seul ne suffit pas : ajoute les probabilités du modèle et une consultation antérieure au coup d’envoi.</p>
-      <p class="hint">Le template explique les configurations, les compteurs de qualité xG et les cotes horodatées. L’import fusionne les matchs par identifiant sans réécrire l’existant ; les doublons et les entrées invalides sont signalés.</p>
+      <p class="hint">Le template explique les configurations, les compteurs de qualité xG et les cotes horodatées. Tu peux importer un JSON ou le CSV des prédictions exporté par l’application. L’import fusionne les matchs par identifiant sans réécrire l’existant ; les doublons et les entrées invalides sont signalés.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn mini primary" href="import_predictions_template.json" download="import_predictions_template.json">Télécharger le template JSON</a>
         <a class="btn mini ghost" href="IMPORT.md" target="_blank" rel="noopener">Guide complet</a>
@@ -3807,9 +3807,10 @@ async function importPredictionsFromUI() {
   if (status) status.textContent = "Import en cours…";
   try {
     const body = await file.text();
+    const isCsv = file.name.toLowerCase().endsWith(".csv");
     const response = await fetch("/api/predictions/import", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": isCsv ? "text/csv; charset=utf-8" : "application/json; charset=utf-8" },
       body,
     });
     const result = await response.json().catch(() => ({}));

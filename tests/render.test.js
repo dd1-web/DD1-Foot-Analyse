@@ -201,6 +201,7 @@ try {
   assert(modelImportHtml.includes("import_predictions_template.json"));
   assert(modelImportHtml.includes("IMPORT.md"));
   assert(modelImportHtml.includes("score brut seul"));
+  assert(modelImportHtml.includes("CSV"));
   assert(!modelImportHtml.includes("<details open"));
   assert.deepEqual(pf.betsSectionIdsForTab("model"), ["betsModelSection", "modelImportSection", "backtestSection"]);
   assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection", "exportsSection"]);

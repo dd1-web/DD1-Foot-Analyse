@@ -1,6 +1,6 @@
 # Collecte et import des matchs
 
-Ce guide explique comment préparer un fichier pour enrichir le backtest local. L’import est **manuel** : l’application ne télécharge pas elle-même un grand historique et ne transmet aucune donnée à un service externe.
+Ce guide explique comment préparer un fichier JSON ou CSV pour enrichir le backtest local. L’import est **manuel** : l’application ne télécharge pas elle-même un grand historique et ne transmet aucune donnée à un service externe.
 
 ## 1. Collecter un match
 
@@ -77,7 +77,7 @@ Pour valider les ajustements saison, pondération, Dixon-Coles et absents, rense
 
 L’application convertit ces compteurs en couverture pour contrôler les opportunités automatiques.
 
-## 3. Importer manuellement
+## 3. Importer un fichier JSON
 
 1. Dans l’onglet **Modèle**, ouvre **Collecte et import de données**.
 2. Télécharge le template si nécessaire et remplis ton fichier JSON.
@@ -87,7 +87,15 @@ L’application convertit ces compteurs en couverture pour contrôler les opport
 
 L’import fusionne les entrées par `eventId` : un match déjà présent n’est pas réécrit. Les entrées avec une consultation postérieure au coup d’envoi, un score invalide ou des probabilités absentes ou hors de l’intervalle 0–1 sont refusées. Lorsque le fichier existe, une copie de sauvegarde `predictions.json.bak` est conservée dans le dossier de données du serveur avant chaque import avec ajout.
 
-## 4. Stockage et licences
+## 4. Importer un CSV exporté
+
+1. Dans **Historique → Exports et traçabilité**, télécharge **Prédictions CSV**.
+2. Ouvre ou modifie le fichier dans Excel ou Google Sheets en conservant le séparateur `;` et les cellules JSON comme `probas_modele`, `qualite_donnees` et `cotes`.
+3. Enregistre le fichier en **CSV UTF-8**, puis sélectionne ce `.csv` dans **Modèle → Collecte et import de données** et clique sur **Importer le fichier**.
+
+Les heures `consultee_le` sont interprétées en **Europe/Paris** puis converties en UTC ; les anciens timestamps numériques sont également acceptés. Une ligne avec un JSON invalide est comptée comme invalide sans bloquer les autres lignes.
+
+## 5. Stockage et licences
 
 Le cache du téléphone reste borné. Pour l’instant, le propriétaire accepte que les données du **serveur local** dépassent 100 Mo. La taille maximale d’une requête d’import est configurable avec `DD1_IMPORT_MAX_BYTES` (200 Mo par défaut) ; le seuil d’alerte du stockage serveur est configurable avec `DD1_DATA_BUDGET_BYTES`.
 
