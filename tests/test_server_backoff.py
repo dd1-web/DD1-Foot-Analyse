@@ -1,0 +1,103 @@
+import importlib.util
+import os
+import tempfile
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ServerBackoffTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data_dir = tempfile.TemporaryDirectory()
+        cls.previous_data_dir = os.environ.get("DD1_DATA_DIR")
+        os.environ["DD1_DATA_DIR"] = cls.data_dir.name
+        spec = importlib.util.spec_from_file_location(
+            "dd1_server_under_test", ROOT / "server.py"
+        )
+        cls.server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.server)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.previous_data_dir is None:
+            os.environ.pop("DD1_DATA_DIR", None)
+        else:
+            os.environ["DD1_DATA_DIR"] = cls.previous_data_dir
+        cls.data_dir.cleanup()
+
+    def setUp(self):
+        self.server._UPSTREAM_BACKOFF.clear()
+
+    def test_refresh_minimum(self):
+        self.assertEqual(self.server._refresh_seconds(60), 600)
+        self.assertEqual(self.server._refresh_seconds(1200), 1200)
+        self.assertEqual(self.server._refresh_seconds("invalid"), 600)
+
+    def test_fetch_url_backoff(self):
+        calls = []
+
+        def blocked(req, timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 403, "blocked", {}, None)
+
+        with patch.object(self.server, "USER_AGENTS", ["test-agent"]), patch.object(
+            self.server.urllib.request, "urlopen", blocked
+        ):
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._fetch_url("https://www.sofascore.com/api/v1/test")
+            self.assertEqual(len(calls), 1)
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._fetch_url("https://www.sofascore.com/api/v1/test")
+            self.assertEqual(len(calls), 1)
+
+    def test_odds_fetch_backoff(self):
+        calls = []
+
+        def blocked(req, timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 403, "blocked", {}, None)
+
+        url = "https://api.the-odds-api.com/v4/test"
+        with patch.object(self.server.urllib.request, "urlopen", blocked):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.server._odds_fetch(url)
+            with self.assertRaises(self.server.UpstreamBackoffError):
+                self.server._odds_fetch(url)
+        self.assertEqual(len(calls), 1)
+
+    def test_success_clears_backoff(self):
+        key = "www.sofascore.com"
+        self.server._UPSTREAM_BACKOFF[key] = (time.time() - 1, 1)
+
+        class Response:
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"ok":true}'
+
+        with patch.object(
+            self.server.urllib.request, "urlopen", lambda req, timeout: Response()
+        ):
+            status, _, body = self.server._fetch_url(
+                "https://www.sofascore.com/api/v1/test"
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'{"ok":true}')
+        self.assertNotIn(key, self.server._UPSTREAM_BACKOFF)
+
+
+if __name__ == "__main__":
+    unittest.main()
