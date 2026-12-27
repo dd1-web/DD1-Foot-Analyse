@@ -99,6 +99,18 @@ class ServerBackoffTests(unittest.TestCase):
         self.assertEqual(body, b'{"ok":true}')
         self.assertNotIn(key, self.server._UPSTREAM_BACKOFF)
 
+    def test_snapshot_size_budget(self):
+        now = time.time()
+        rows = [{"ts": now - index, "payload": "x" * 100} for index in range(5)]
+        target = Path(self.data_dir.name) / "budget.jsonl"
+        with patch.object(self.server, "SNAPSHOT_FILE", target), patch.object(
+            self.server, "SNAPSHOT_MAX_BYTES", 250
+        ):
+            kept = self.server.prune_snapshots(rows)
+        self.assertLess(len(kept), len(rows))
+        self.assertLessEqual(target.stat().st_size, 250)
+        self.assertGreaterEqual(kept[-1]["ts"], kept[0]["ts"])
+
     def test_competitions_config_is_shared(self):
         config = json.loads((ROOT / "competitions.json").read_text(encoding="utf-8"))
         ids = [int(c["tid"]) for c in config]
@@ -110,6 +122,13 @@ class ServerBackoffTests(unittest.TestCase):
             self.assertTrue(competition["name"])
             self.assertEqual(self.server.SOFA_TO_ODDS_SPORT[tid], competition["oddsSport"])
             self.assertEqual(self.server.KAMBI_PATHS[tid], competition["kambiPath"])
+
+    def test_csv_includes_ou_line(self):
+        body = self.server.bets_to_csv({"bets": [{
+            "market": "ou", "line": 1.5, "selection": "over", "label": "Plus de 1,5 buts",
+            "odd": 1.8, "stake": 10, "eventId": 1,
+        }]})
+        self.assertIn("Over/Under 1,5", body)
 
     def test_odds_payload_metadata(self):
         payload = self.server.build_odds_payload("Home", "Away", "", None)

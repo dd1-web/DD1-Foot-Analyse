@@ -93,6 +93,8 @@ BETS_DEFAULT = {"settings": {"startBankroll": 1000, "defaultStake": 20, "minEdge
 # --- Relevés de cotes (backend) : la dernière cote avant le coup d'envoi sert
 # de référence pour le CLV (indicatif, même bookmaker) et les alertes de chute.
 SNAPSHOT_FILE = DATA_DIR / "odds_snapshots.jsonl"
+SNAPSHOT_MAX_BYTES = 40 * 1024 * 1024
+DATA_BUDGET_BYTES = 70 * 1024 * 1024
 LEAGUE_IDS = ([int(c["tid"]) for c in COMPETITIONS_CONFIG if c.get("enabled", True)]
               if COMPETITIONS_CONFIG is not None else [17, 8, 35, 23, 34, 37, 18, 238, 52, 7, 679, 17015])
 POLL_INTERVAL = 600          # toutes les 10 minutes (réduit de 5 min — lessen SofaScore calls, anti-403)
@@ -671,15 +673,21 @@ def read_snapshots():
 
 
 def prune_snapshots(rows):
-    """Garde 45 jours d'historique (le reste sert peu) et réécrit le fichier si besoin."""
+    """Limite l'historique dérivé à 45 jours et 40 Mo, sans toucher aux paris."""
     cutoff = time.time() - 45 * 86400
-    kept = [r for r in rows if (r.get("ts") or 0) >= cutoff]
+    kept = sorted((r for r in rows if (r.get("ts") or 0) >= cutoff), key=lambda r: r.get("ts") or 0)
+    encoded = [json.dumps(r, ensure_ascii=False) + "\n" for r in kept]
+    total = sum(len(line.encode("utf-8")) for line in encoded)
+    removed_for_size = 0
+    while encoded and total > SNAPSHOT_MAX_BYTES:
+        total -= len(encoded.pop(0).encode("utf-8"))
+        removed_for_size += 1
+    kept = kept[removed_for_size:]
     if len(kept) != len(rows):
         try:
             tmp = SNAPSHOT_FILE.with_suffix(".jsonl.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                for r in kept:
-                    f.write(json.dumps(r) + "\n")
+                f.writelines(encoded)
             os.replace(tmp, SNAPSHOT_FILE)
         except Exception as e:
             sys.stderr.write(f"[snap] nettoyage impossible: {e}\n")
@@ -752,6 +760,7 @@ def poll_once(season_cache):
                 LAST_ODDS[eid] = combined
         except Exception as e:
             sys.stderr.write(f"[snap] match {eid}: {e}\n")
+    prune_snapshots(read_snapshots())
 
 
 def snapshot_loop():
@@ -829,12 +838,18 @@ def bets_to_csv(data):
         away = b.get("awayTeam") or (parts[1] if len(parts) > 1 else "")
         kick = _ts_to_paris(b.get("kickoff") or 0)
         date_m, _, heure_m = kick.partition(" ")
+        market = b.get("market")
+        if market == "ou":
+            line = b.get("line")
+            market_label = f"Over/Under {str(line).replace('.', ',')}" if line is not None else "Over/Under"
+        else:
+            market_label = market_labels.get(market, market or "")
         w.writerow([
             _iso_to_paris(b.get("createdAt") or ""),
             date_m, heure_m,
             b.get("competition") or "",
             home, away, match,
-            market_labels.get(b.get("market"), b.get("market") or ""),
+            market_label,
             b.get("label") or "",
             b.get("selection") or "",
             _fr(b.get("odd")), _fr(b.get("stake")),
@@ -1057,10 +1072,17 @@ class Handler(SimpleHTTPRequestHandler):
                 preds_count = len(p["predictions"])
         except Exception:
             pass
+        bet_info = finfo(BETS_FILE, bets_count)
+        prediction_info = finfo(PREDICTIONS_FILE, preds_count)
+        snapshot_info = finfo(SNAPSHOT_FILE, len(read_snapshots()))
+        total_bytes = bet_info["bytes"] + prediction_info["bytes"] + snapshot_info["bytes"]
         payload = {
-            "bets": finfo(BETS_FILE, bets_count),
-            "predictions": finfo(PREDICTIONS_FILE, preds_count),
-            "snapshots": finfo(SNAPSHOT_FILE, len(read_snapshots())),
+            "bets": bet_info,
+            "predictions": prediction_info,
+            "snapshots": snapshot_info,
+            "totalBytes": total_bytes,
+            "budgetBytes": DATA_BUDGET_BYTES,
+            "withinBudget": total_bytes <= DATA_BUDGET_BYTES,
         }
         self._send(200, "application/json", json.dumps(payload).encode("utf-8"))
 

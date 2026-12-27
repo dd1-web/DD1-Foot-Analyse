@@ -46,3 +46,4 @@ Pour chaque compétition, l’audit doit renseigner : nombre de matchs couverts,
 - Séparer les données pré-match et post-match et interdire leur mélange dans un backtest.
 - Mesurer la couverture réelle par compétition avant d’annoncer une couverture européenne homogène.
 - Ne pas intégrer une source gratuite sans avoir vérifié ses licences, quotas et droits de redistribution.
+- Budget conservateur : 15 Mo de cache navigateur, 5 Mo par miroir utilisateur, 40 Mo de relevés et 70 Mo pour le dossier serveur. Les nouveaux plafonds n’effacent pas les fichiers serveurs de paris/prédictions ; les miroirs locaux surdimensionnés sont ignorés et un dépassement est signalé dans `/api/storage`.

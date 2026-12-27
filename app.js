@@ -45,6 +45,8 @@ async function loadCompetitionsConfig() {
 
 const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, les 2 autres par slide horizontal
 const CACHE_PREFIX = "pf_v1_";
+const CACHE_MAX_BYTES = 15 * 1024 * 1024;
+const MIRROR_MAX_BYTES = 5 * 1024 * 1024;
 const REFRESH_INTERVAL = 10 * 60e3;
 const TTL = {
   seasons: 24 * 3600e3,              // statique (saison en cours) — long justifié
@@ -104,6 +106,23 @@ function compMetaOf(ev) {
 
 function safeLSGet(k) { try { return typeof localStorage !== "undefined" ? localStorage.getItem(k) : null; } catch (_) { return null; } }
 function safeLSSet(k, v) { try { if (typeof localStorage !== "undefined") localStorage.setItem(k, v); } catch (_) {} }
+function safeLSSetMirror(k, raw) {
+  try {
+    if (raw.length * 2 > MIRROR_MAX_BYTES) {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(k);
+      return;
+    }
+    safeLSSet(k, raw);
+  } catch (_) {}
+}
+function safeLSGetMirror(k) {
+  const raw = safeLSGet(k);
+  if (raw && raw.length * 2 > MIRROR_MAX_BYTES) {
+    try { localStorage.removeItem(k); } catch (_) {}
+    return null;
+  }
+  return raw;
+}
 
 /* ================= Utilitaires ================= */
 const $ = sel => document.querySelector(sel);
@@ -173,8 +192,34 @@ function cacheGet(key, ttlMs) {
     return v;
   } catch (_) { return null; }
 }
+function enforceCacheBudget() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const entries = [];
+    let total = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(CACHE_PREFIX)) continue;
+      const raw = localStorage.getItem(key) || "";
+      const size = (key.length + raw.length) * 2;
+      let t = 0;
+      try { t = JSON.parse(raw).t || 0; } catch (_) {}
+      entries.push({ key, t, size });
+      total += size;
+    }
+    entries.sort((a, b) => a.t - b.t);
+    for (const entry of entries) {
+      if (total <= CACHE_MAX_BYTES) break;
+      localStorage.removeItem(entry.key);
+      total -= entry.size;
+    }
+  } catch (_) {}
+}
 function cacheSet(key, v) {
-  try { localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), v })); } catch (_) { /* quota plein : on ignore */ }
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), v }));
+    enforceCacheBudget();
+  } catch (_) { /* quota plein : on ignore */ }
 }
 function cacheTimestamp(key) {
   try {
@@ -271,11 +316,37 @@ function fracToDecimal(s) {
 }
 function choiceOdds(c) { return fracToDecimal(c && (c.fractionalValue ?? c.decimalValue ?? c.value)); }
 
-/* Parse les marchés utiles : 1X2 (FT), Double chance, BTTS, Over/Under 2.5 */
+function ouLinesOf(o) {
+  if (!o) return {};
+  if (o.ouLines && typeof o.ouLines === "object" && Object.keys(o.ouLines).length) return o.ouLines;
+  return o.ou25 ? { "2.5": o.ou25 } : {};
+}
+function isOuMarket(market) { return market === "ou" || market === "over25"; }
+function modelOuProbability(model, line, selection) {
+  if (!model || line === null || line === undefined || !Number.isFinite(Number(line)) || selection === null || selection === undefined) return null;
+  const key = Number(line).toFixed(1);
+  const over = model.over && Object.prototype.hasOwnProperty.call(model.over, key)
+    ? model.over[key]
+    : key === "2.5" ? model.over25 : null;
+  if (typeof over !== "number") return null;
+  return selection === "over" ? over : selection === "under" ? 1 - over : null;
+}
+function ouBetWon(bet, hs, as_) {
+  const rawLine = bet.market === "over25" ? 2.5 : bet.line;
+  if (rawLine === null || rawLine === undefined || rawLine === "") return null;
+  const line = Number(rawLine);
+  if (!Number.isFinite(line)) return null;
+  const over = hs + as_ > line;
+  if (bet.selection === "over") return over;
+  if (bet.selection === "under") return !over;
+  return null;
+}
+
+/* Parse les marchés utiles : 1X2 (FT), Double chance, BTTS, Over/Under */
 function parseOdds(data) {
   const markets = (data && data.markets) || [];
   const pick = pred => markets.find(pred) || null;
-  const out = { home: null, draw: null, away: null, dc: null, btts: null, ou25: null, change: {} };
+  const out = { home: null, draw: null, away: null, dc: null, btts: null, ou25: null, ouLines: {}, change: {} };
 
   const m1x2 = pick(m => m.marketGroup === "1X2" && m.marketPeriod === "Full-time");
   if (m1x2) {
@@ -300,15 +371,19 @@ function parseOdds(data) {
       out.change[`btts_${c.name}`] = c.change || 0;
     }
   }
-  const mou = pick(m => m.marketGroup === "Match goals" && m.marketPeriod === "Full-time" && String(m.choiceGroup) === "2.5");
-  if (mou) {
-    out.ou25 = {};
+  for (const mou of markets.filter(m => m.marketGroup === "Match goals" && m.marketPeriod === "Full-time")) {
+    const line = String(mou.choiceGroup).replace(",", ".");
+    if (!Number.isFinite(Number(line))) continue;
+    const entry = {};
     for (const c of mou.choices || []) {
-      out.ou25[c.name] = choiceOdds(c);
-      out.change[`ou_${c.name}`] = c.change || 0;
+      entry[c.name] = choiceOdds(c);
+      out.change[`ou_${line}_${c.name}`] = c.change || 0;
+      if (line === "2.5") out.change[`ou_${c.name}`] = c.change || 0;
     }
+    if (Object.keys(entry).length) out.ouLines[line] = entry;
   }
-  return (out.home || out.draw || out.away) ? out : null;
+  if (out.ouLines["2.5"]) out.ou25 = out.ouLines["2.5"];
+  return (out.home || out.draw || out.away || out.btts || Object.keys(out.ouLines).length) ? out : null;
 }
 
 /* Probabilités implicites normalisées (on retire la marge du bookmaker) */
@@ -342,15 +417,19 @@ function poissonModel(lambdaHome, lambdaAway, rho = 0) {
     else if (i === 1 && j === 1) t = 1 - rho;
     return Math.max(0, t);
   };
-  let pHome = 0, pDraw = 0, pAway = 0, pOver25 = 0, pBtts = 0, totalExp = 0;
+  const over = {};
+  for (let line = 0.5; line <= 10.5; line += 1) over[line.toFixed(1)] = 0;
+  const overKeys = Object.keys(over);
+  let pHome = 0, pDraw = 0, pAway = 0, pBtts = 0, totalExp = 0;
   for (let i = 0; i <= MAX; i++) for (let j = 0; j <= MAX; j++) {
     const p = ph[i] * pa[j] * tau(i, j); totalExp += p;
     if (i > j) pHome += p; else if (i === j) pDraw += p; else pAway += p;
-    if (i + j > 2.5) pOver25 += p;
+    for (const key of overKeys) if (i + j > Number(key)) over[key] += p;
     if (i > 0 && j > 0) pBtts += p;
   }
   const norm = totalExp || 1;
-  return { home: pHome / norm, draw: pDraw / norm, away: pAway / norm, over25: pOver25 / norm, btts: pBtts / norm };
+  for (const key of overKeys) over[key] /= norm;
+  return { home: pHome / norm, draw: pDraw / norm, away: pAway / norm, over25: over["2.5"], over, btts: pBtts / norm };
 }
 
 /* Paramètre Dixon-Coles courant depuis les réglages (défaut 0 = Poisson pur).
@@ -374,22 +453,36 @@ function modelCandidates(ev, model, o) {
   const hs = ev.homeTeam.shortName || ev.homeTeam.name;
   const as = ev.awayTeam.shortName || ev.awayTeam.name;
   const fair = impliedProbs([o.home, o.draw, o.away]);
-  const fairOu = o.ou25 ? impliedProbs([o.ou25.Over, o.ou25.Under]) : [null, null];
   const fairB = o.btts ? impliedProbs([o.btts.Yes, o.btts.No]) : [null, null];
   const mk = (key, label, short, p, dec, f) => ({
     key, label, short, p, dec: dec || null,
     fair: (f === null || f === undefined) ? null : f,
-    edge: (dec && f !== null && f !== undefined) ? p - f : null,
+    edge: (p !== null && p !== undefined && dec && f !== null && f !== undefined) ? p - f : null,
     /* Espérance de rendement (§8.3 CdC) : EV = (p × c) − 1 */
     ev: (dec && p !== null && p !== undefined) ? (p * dec - 1) : null,
   });
-  return [
+  const candidates = [
     mk("1", `Victoire ${hs} (1)`, "1", model.home, o.home, fair[0]),
     mk("N", "Match nul (N)", "N", model.draw, o.draw, fair[1]),
     mk("2", `Victoire ${as} (2)`, "2", model.away, o.away, fair[2]),
-    mk("over25", "Plus de 2,5 buts", "+2,5", model.over25, o.ou25 && o.ou25.Over, fairOu[0]),
     mk("btts", "Les 2 équipes marquent (oui)", "BTTS", model.btts, o.btts && o.btts.Yes, fairB[0]),
-  ].filter(c => c.dec && c.edge !== null);
+  ];
+  for (const [line, odds] of Object.entries(ouLinesOf(o))) {
+    const fairOu = impliedProbs([odds.Over, odds.Under]);
+    const label = line.replace(".", ",");
+    for (const side of ["over", "under"]) {
+      const isOver = side === "over";
+      candidates.push(mk(
+        `ou_${line}_${side}`,
+        `${isOver ? "Plus" : "Moins"} de ${label} buts`,
+        `${isOver ? "+" : "-"}${label}`,
+        modelOuProbability(model, line, side),
+        isOver ? odds.Over : odds.Under,
+        fairOu[isOver ? 0 : 1],
+      ));
+    }
+  }
+  return candidates.filter(c => c.dec && c.edge !== null);
 }
 
 function bestCandidate(cands) {
@@ -437,7 +530,7 @@ function verdictBanner(cands, quality = null) {
       contre ${pct(best.fair)} dans le prix du marché — écart de <b>+${(best.edge * 100).toFixed(1).replace(".", ",")} points</b>.
       ${evPct !== null ? `<br>Espérance de rendement (EV) : <b class="${evPct >= 0 ? "pnl-pos" : "pnl-neg"}">${evPct >= 0 ? "+" : ""}${evPct.toFixed(1).replace(".", ",")} %</b> <span class="sub">(EV = p × cote − 1, sur la base du modèle)</span>` : ""}
       ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel}) : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
-      <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge)}>Enregistrer ce pari</button>
+      <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge, candToRecord(best).line)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
   });
   const header = values.length > 1
@@ -500,17 +593,17 @@ async function loadBetsData() {
       const r = await fetch(BETS_URL, { cache: "no-store" });
       if (r.ok) {
         betsData = normalizeBetsData(await r.json());
-        safeLSSet("dd1_bets_v1", JSON.stringify(betsData));
+        safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
         return betsData;
       }
     } catch (_) { /* repli localStorage ci-dessous */ }
   }
-  const ls = safeLSGet("dd1_bets_v1");
+  const ls = safeLSGetMirror("dd1_bets_v1");
   if (ls) { try { betsData = normalizeBetsData(JSON.parse(ls)); } catch (_) {} }
   return betsData;
 }
 async function saveBetsData() {
-  safeLSSet("dd1_bets_v1", JSON.stringify(betsData));
+  safeLSSetMirror("dd1_bets_v1", JSON.stringify(betsData));
   if (BETS_URL) {
     try { await fetch(BETS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(betsData) }); } catch (_) {}
   }
@@ -526,7 +619,6 @@ async function saveBetsData() {
    serveur + miroir localStorage. ~1 Ko par match consulté. */
 const PREDICTIONS_URL = BETS_URL ? "/api/predictions" : null;
 let predictionsData = { predictions: [] };
-const PRED_ISSUES = ["home", "draw", "away", "over25", "btts"];
 const PRED_CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération"];
 const MODEL_VERSION = "xg-poisson-1.0";
 
@@ -564,6 +656,7 @@ function oddsSnapshotForEvent(eventId, observedAt = new Date().toISOString()) {
     draw: o.draw,
     away: o.away,
     ou25: o.ou25 ? { Over: o.ou25.Over ?? null, Under: o.ou25.Under ?? null } : null,
+    ouLines: ouLinesOf(o),
     btts: o.btts ? { Yes: o.btts.Yes ?? null, No: o.btts.No ?? null } : null,
   };
 }
@@ -577,27 +670,63 @@ async function loadPredictions() {
       const r = await fetch(PREDICTIONS_URL, { cache: "no-store" });
       if (r.ok) {
         predictionsData = normalizePredictionsData(await r.json());
-        safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+        safeLSSetMirror("dd1_predictions_v1", JSON.stringify(predictionsData));
         return predictionsData;
       }
     } catch (_) { /* repli localStorage ci-dessous */ }
   }
-  const ls = safeLSGet("dd1_predictions_v1");
+  const ls = safeLSGetMirror("dd1_predictions_v1");
   if (ls) { try { predictionsData = normalizePredictionsData(JSON.parse(ls)); } catch (_) {} }
   return predictionsData;
 }
 async function savePredictions() {
-  safeLSSet("dd1_predictions_v1", JSON.stringify(predictionsData));
+  safeLSSetMirror("dd1_predictions_v1", JSON.stringify(predictionsData));
   if (PREDICTIONS_URL) {
     try { await fetch(PREDICTIONS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(predictionsData) }); } catch (_) {}
   }
 }
 
-/* Probras des 5 issues (home/draw/away/over25/btts) pour chaque configuration
-   du modèle, à partir des analyses en cache du détail du match. */
+function parseOuIssue(issue) {
+  if (typeof issue !== "string" || !issue.startsWith("ou_")) return null;
+  const parts = issue.split("_");
+  return parts.length === 3 ? { line: parts[1], side: parts[2] } : null;
+}
+function predictionIssues(probs) {
+  const issues = ["home", "draw", "away"];
+  if (probs && typeof probs.over25 === "number") issues.push("over25");
+  issues.push("btts");
+  if (probs && probs.ou) {
+    for (const line of Object.keys(probs.ou)) issues.push(`ou_${line}_over`, `ou_${line}_under`);
+  }
+  return issues;
+}
+function predictionProbabilityForIssue(probs, issue) {
+  const ou = parseOuIssue(issue);
+  if (ou) return probs.ou && probs.ou[ou.line] ? probs.ou[ou.line][ou.side] ?? null : null;
+  return probs && probs[issue] !== undefined ? probs[issue] : null;
+}
+function predictionResultForIssue(results, issue, totalGoals) {
+  const ou = parseOuIssue(issue);
+  if (ou) {
+    const line = Number(ou.line);
+    if (!Number.isFinite(line)) return null;
+    const over = totalGoals > line ? 1 : 0;
+    return ou.side === "over" ? over : 1 - over;
+  }
+  return results && typeof results[issue] === "number" ? results[issue] : null;
+}
+
+/* Probras des issues du modèle pour chaque configuration, à partir des analyses en cache. */
 function predictionProbsFor(d) {
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
-  const pickAll = m => ({ home: m.home, draw: m.draw, away: m.away, over25: m.over25, btts: m.btts });
+  const pickAll = m => ({
+    home: m.home,
+    draw: m.draw,
+    away: m.away,
+    over25: m.over25,
+    btts: m.btts,
+    ou: m.over ? Object.fromEntries(Object.entries(m.over).map(([line, p]) => [line, { over: p, under: 1 - p }])) : {},
+  });
   const rhoActif = currentRho();
   const rhoDuel = rhoActif || -0.1;
   const lamFull = lambdasFor(d.homeAnalysis, d.awayAnalysis, { useWeighted: true });
@@ -664,8 +793,12 @@ async function settlePredictions() {
         const probs = p.probs && p.probs[cfg];
         if (!probs) continue;
         p.brier[cfg] = {};
-        for (const issue of PRED_ISSUES) {
-          if (typeof probs[issue] === "number") p.brier[cfg][issue] = (probs[issue] - results[issue]) ** 2;
+        for (const issue of predictionIssues(probs)) {
+          const probability = predictionProbabilityForIssue(probs, issue);
+          const result = predictionResultForIssue(results, issue, hs + as_);
+          if (typeof probability === "number" && typeof result === "number") {
+            p.brier[cfg][issue] = (probability - result) ** 2;
+          }
         }
       }
       changed = true;
@@ -684,7 +817,7 @@ function computePredictionStats() {
     for (const p of settled) {
       const b = p.brier[cfg];
       if (!b) continue;
-      for (const issue of PRED_ISSUES) {
+      for (const issue of Object.keys(b)) {
         if (typeof b[issue] === "number") { sum += b[issue]; n++; }
       }
     }
@@ -716,7 +849,11 @@ const round2 = n => Math.round(n * 100) / 100;
 function betOutcome(bet, hs, as_) {
   let won;
   if (bet.market === "1x2") won = bet.selection === "1" ? hs > as_ : bet.selection === "X" ? hs === as_ : hs < as_;
-  else if (bet.market === "over25") won = bet.selection === "over" ? (hs + as_) > 2.5 : (hs + as_) <= 2.5;
+  else if (isOuMarket(bet.market)) {
+    const ouWon = ouBetWon(bet, hs, as_);
+    if (ouWon === null) return null;
+    won = ouWon;
+  }
   else if (bet.market === "btts") won = bet.selection === "yes" ? (hs > 0 && as_ > 0) : !(hs > 0 && as_ > 0);
   else return null;
   return { status: won ? "win" : "loss", pnl: won ? round2(bet.stake * (bet.odd - 1)) : -round2(bet.stake) };
@@ -798,7 +935,7 @@ function computeBetStats(bets) {
     winrate: settled.length ? wins / settled.length : null,
     modelCount: modelSettled.length, avgProb,
     modelWinrate: modelSettled.length ? modelSettled.filter(b => b.status === "win").length / modelSettled.length : null,
-    byMarket: group(b => b.market),
+    byMarket: group(b => isOuMarket(b.market) ? `ou_${b.market === "over25" ? "2.5" : b.line}` : b.market),
     byEdge: group(b => (b.edge === null || b.edge === undefined) ? "Sans modèle" : b.edge >= 0.10 ? "Écart ≥ 10 %" : b.edge >= 0.05 ? "Écart 5–10 %" : "Écart < 5 %"),
     byProb: group(b => (b.prob === null || b.prob === undefined) ? "Sans modèle" : b.prob < 0.30 ? "Proba < 30 %" : b.prob < 0.45 ? "Proba 30–45 %" : b.prob < 0.60 ? "Proba 45–60 %" : "Proba > 60 %"),
     byOdds: group(b => !b.odd ? "—" : b.odd < 1.8 ? "Cote < 1,80" : b.odd <= 2.5 ? "Cote 1,80–2,50" : "Cote > 2,50"),
@@ -875,10 +1012,11 @@ async function settleOpenBets() {
           const cj = await fetchJSON(`${CLOSING_URL}?eventId=${bet.eventId}`, { ttl: 0, bypass: true });
           const co = cj && cj.closingOdds;
           if (co) {
+            const ouLine = bet.market === "over25" ? 2.5 : Number(bet.line);
             const key = bet.market === "1x2" ? (bet.selection === "1" ? "home" : bet.selection === "X" ? "draw" : "away")
-              : bet.market === "over25" ? (bet.selection === "over" ? "over" : "under")
+              : isOuMarket(bet.market) ? (ouLine === 2.5 ? (bet.selection === "over" ? "over" : "under") : null)
               : (bet.selection === "yes" ? "bttsYes" : "bttsNo");
-            if (co[key]) { bet.closingOdd = co[key]; bet.clvPct = round2((bet.odd / co[key] - 1) * 100); }
+            if (key && co[key]) { bet.closingOdd = co[key]; bet.clvPct = round2((bet.odd / co[key] - 1) * 100); }
           }
         } catch (_) {}
       }
@@ -918,13 +1056,18 @@ async function refreshMoves() {
 
 /* Correspondance candidat du modèle -> enregistrement de pari */
 function candToRecord(c) {
+  if (String(c.key).startsWith("ou_")) {
+    const [, line, sel] = c.key.split("_");
+    return { market: "ou", sel, line };
+  }
   if (c.key === "over25") return { market: "over25", sel: "over" };
   if (c.key === "btts") return { market: "btts", sel: "yes" };
   return { market: "1x2", sel: c.key === "N" ? "X" : c.key };
 }
-function recAttrs(market, sel, label, odd, prob, edge) {
+function recAttrs(market, sel, label, odd, prob, edge, line = null) {
   const n = v => (v === null || v === undefined ? "" : v);
-  return `data-record="1" data-market="${market}" data-sel="${sel}" data-label="${esc(label)}" data-odd="${n(odd)}" data-prob="${n(prob)}" data-edge="${n(edge)}"`;
+  const lineAttr = line === null || line === undefined ? "" : ` data-line="${esc(line)}"`;
+  return `data-record="1" data-market="${market}" data-sel="${sel}" data-label="${esc(label)}" data-odd="${n(odd)}" data-prob="${n(prob)}" data-edge="${n(edge)}"${lineAttr}`;
 }
 
 /* ================= Chargement des matchs (5 jours, 3 onglets visibles + slide) ================= */
@@ -2020,9 +2163,13 @@ function oddsSectionHTML(ev, homeA, awayA) {
     ${polyHTML}
     ${probBar}
     <div class="odds-row2">
-      <div class="market-box"><div class="m-title">Plus / moins de 2,5 buts</div>
-        ${mline("Plus de 2,5", o.ou25 && o.ou25["Over"], o.change["ou_Over"] || 0, o.ou25 && o.ou25.Over && isPreMatchEvent(ev) ? recAttrs("over25", "over", "Plus de 2,5 buts", o.ou25.Over, null, null) : null)}
-        ${mline("Moins de 2,5", o.ou25 && o.ou25["Under"], o.change["ou_Under"] || 0, o.ou25 && o.ou25.Under && isPreMatchEvent(ev) ? recAttrs("over25", "under", "Moins de 2,5 buts", o.ou25.Under, null, null) : null)}
+      <div class="market-box"><div class="m-title">Over/Under buts</div>
+        ${Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+          const label = line.replace(".", ",");
+          const change = side => o.change[`ou_${line}_${side}`] ?? (line === "2.5" ? o.change[`ou_${side}`] : 0);
+          return `${mline(`Plus de ${label}`, odds.Over, change("Over"), odds.Over && isPreMatchEvent(ev) ? recAttrs("ou", "over", `Plus de ${label} buts`, odds.Over, null, null, line) : null)}
+          ${mline(`Moins de ${label}`, odds.Under, change("Under"), odds.Under && isPreMatchEvent(ev) ? recAttrs("ou", "under", `Moins de ${label} buts`, odds.Under, null, null, line) : null)}`;
+        }).join("")}
       </div>
       <div class="market-box"><div class="m-title">Les deux équipes marquent</div>
         ${mline("Oui", o.btts && o.btts["Yes"], o.change["btts_Yes"] || 0, o.btts && o.btts.Yes && isPreMatchEvent(ev) ? recAttrs("btts", "yes", "Les 2 équipes marquent (oui)", o.btts.Yes, null, null) : null)}
@@ -2113,7 +2260,6 @@ function modelSectionHTML(ev, homeA, awayA) {
 
   const o = state.oddsByEvent.get(ev.id);
   const fair = o ? impliedProbs([o.home, o.draw, o.away]) : [null, null, null];
-  const fairOu = o && o.ou25 ? impliedProbs([o.ou25["Over"], o.ou25["Under"]]) : [null, null];
   const fairBtts = o && o.btts ? impliedProbs([o.btts["Yes"], o.btts["No"]]) : [null, null];
 
   const edgeCell = (m, f) => {
@@ -2122,8 +2268,8 @@ function modelSectionHTML(ev, homeA, awayA) {
     const cls = e >= 0.15 ? "edge-big-pos" : e <= -0.15 ? "edge-big-neg" : e >= 0.05 ? "edge-pos" : "edge-neg";
     return `<span class="${cls}">${e >= 0 ? "+" : ""}${(e * 100).toFixed(1).replace(".", ",")} %</span>`;
   };
-  const bar = p => `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
-  const rec = (market, sel, label, dec, p, f) => dec && preMatch && hasSufficientData(primaryQuality) ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null) : null;
+  const bar = p => typeof p === "number" ? `<div class="mini-bar"><i style="width:${Math.round(p * 100)}%"></i></div>` : "";
+  const rec = (market, sel, label, dec, p, f, line = null) => dec && preMatch && hasSufficientData(primaryQuality) ? recAttrs(market, sel, label, dec, p, (f !== null && f !== undefined) ? p - f : null, line) : null;
 
   /* Accord / désaccord entre les fenêtres disponibles */
   let agreeNote = "";
@@ -2160,8 +2306,13 @@ function modelSectionHTML(ev, homeA, awayA) {
     return `couverture xG ${pctC}% (${conf}) · n=${m.nHome || "?"}/${m.nAway || "?"}`;
   };
 
-  const modelCol = (m, key) => m ? pct(m.model[key]) + bar(m.model[key]) : "—";
-  const edgeCol = (m, key, f) => m ? edgeCell(m.model[key], f) : "—";
+  const valueFor = (m, key) => typeof key === "function" ? key(m.model) : m.model[key];
+  const modelCol = (m, key) => {
+    if (!m) return "—";
+    const value = valueFor(m, key);
+    return pct(value) + bar(value);
+  };
+  const edgeCol = (m, key, f) => m ? edgeCell(valueFor(m, key), f) : "—";
 
   const hasMulti = models.length >= 2;
   const rowMulti = (lbl, key, f, recAttr) => {
@@ -2218,6 +2369,17 @@ function modelSectionHTML(ev, homeA, awayA) {
     return ` <span class="sub" title="Qualité des données (§14 CdC) : couverture xG ${Math.round(cov * 100)} %, échantillon min. ${nMin} matchs — aucune value si les données sont insuffisantes">· Données <b class="${cls}">${level}</b></span>`;
   })();
 
+  const ouRows = o ? Object.entries(ouLinesOf(o)).map(([line, odds]) => {
+    const label = line.replace(".", ",");
+    const fairOu = impliedProbs([odds.Over, odds.Under]);
+    return ["over", "under"].map(side => {
+      const isOver = side === "over";
+      const probability = modelOuProbability(primary.model, line, side);
+      const recAttr = rec("ou", side, `${isOver ? "Plus" : "Moins"} de ${label} buts`, isOver ? odds.Over : odds.Under, probability, fairOu[isOver ? 0 : 1], line);
+      return rowMulti(`${isOver ? "Plus" : "Moins"} de ${label} buts`, m => modelOuProbability(m, line, side), fairOu[isOver ? 0 : 1], recAttr);
+    }).join("");
+  }).join("") : "";
+
   return `<section class="section" data-model-box>
     <h3>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
     <p class="hint">Probabilités estimées à partir des xG créés/encaissés (indépendamment des résultats, estimations SofaScore), avec pondération des matchs récents <b>et</b> de la force des adversaires (position au classement), <b>stats séparées domicile/extérieur de chaque équipe</b> (si ≥ 3 matchs au lieu, sinon moyenne globale), <b>blend avec la référence saison en cours (25 %)</b>${currentRho() ? `, <b>Dixon-Coles ρ = ${currentRho()}</b> sur les petits scores` : ""}, plus léger avantage domicile (+8 %). Comparées aux probabilités implicites des cotes. Un écart positif ≥ 5 % avec EV > 0 signale une valeur potentielle — à confirmer avec votre analyse.</p>
@@ -2231,7 +2393,7 @@ function modelSectionHTML(ev, homeA, awayA) {
         ${rowMulti("1 · Domicile", "home", fair[0], rec("1x2", "1", `Victoire ${ev.homeTeam.shortName || ev.homeTeam.name} (1)`, o && o.home, primary.model.home, fair[0]))}
         ${rowMulti("N · Nul", "draw", fair[1], rec("1x2", "X", "Match nul (N)", o && o.draw, primary.model.draw, fair[1]))}
         ${rowMulti("2 · Extérieur", "away", fair[2], rec("1x2", "2", `Victoire ${ev.awayTeam.shortName || ev.awayTeam.name} (2)`, o && o.away, primary.model.away, fair[2]))}
-        ${rowMulti("Plus de 2,5 buts", "over25", fairOu[0], rec("over25", "over", "Plus de 2,5 buts", o && o.ou25 && o.ou25.Over, primary.model.over25, fairOu[0]))}
+        ${ouRows}
         ${rowMulti("Les 2 équipes marquent (oui)", "btts", fairBtts[0], rec("btts", "yes", "Les 2 équipes marquent (oui)", o && o.btts && o.btts.Yes, primary.model.btts, fairBtts[0]))}
       </tbody>
     </table></div>
@@ -2519,14 +2681,14 @@ function showToast(msg) {
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => { t.hidden = true; }, 2600);
 }
-function modelProbFor(market, sel) {
+function modelProbFor(market, sel, line = null) {
   const d = state.detailData;
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return null;
   const lam = lambdasFor(d.homeAnalysis, d.awayAnalysis);
   if (!lam) return null;
   const m = poissonModel(lam.home, lam.away, currentRho());
   if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
-  if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
+  if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
   if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
   return null;
 }
@@ -2537,12 +2699,12 @@ function modelProbFor(market, sel) {
    - sansSaison : lambdas sans blend saisonnier, rho actif (axe « saison »)
    - sansPondération : lambdas sur moyennes simples (useWeighted false),
      rho actif (axe « pondération globale : recent+adversaire+lieu+saison ») */
-function dualModelProbsFor(d, market, sel) {
+function dualModelProbsFor(d, market, sel, line = null) {
   const empty = { poisson: null, dixon: null, sansSaison: null, sansPondération: null };
   if (!d || !d.homeAnalysis || !d.awayAnalysis) return empty;
   const pick = m => {
     if (market === "1x2") return sel === "1" ? m.home : sel === "X" ? m.draw : m.away;
-    if (market === "over25") return sel === "over" ? m.over25 : 1 - m.over25;
+    if (isOuMarket(market)) return modelOuProbability(m, line ?? (market === "over25" ? 2.5 : null), sel);
     if (market === "btts") return sel === "yes" ? m.btts : 1 - m.btts;
     return null;
   };
@@ -2568,11 +2730,12 @@ function openRecordModal(ds) {
     showToast("Les paris pré-match ne sont plus modifiables après le coup d’envoi");
     return;
   }
+  const line = ds.market === "over25" ? 2.5 : ds.line !== undefined && ds.line !== null ? Number(ds.line) : null;
   let prob = num(ds.prob);
-  if (prob === null) prob = modelProbFor(ds.market, ds.sel);
+  if (prob === null) prob = modelProbFor(ds.market, ds.sel, line);
   const edge = num(ds.edge);
-  const dual = dualModelProbsFor(d, ds.market, ds.sel);
-  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge,
+  const dual = dualModelProbsFor(d, ds.market, ds.sel, line);
+  recordDraft = { market: ds.market, selection: ds.sel, label: ds.label || ds.sel, prob, edge, line,
     probPoisson: dual.poisson, probDixon: dual.dixon, modelActive: currentRho() ? "dixon" : "poisson",
     probSansSaison: dual.sansSaison, probSansPondération: dual.sansPondération,
     modelVersion: MODEL_VERSION, modelConfig: modelConfigForRecord(),
@@ -2618,6 +2781,7 @@ async function saveRecordedBet() {
     homeTeam: ev.homeTeam.name, awayTeam: ev.awayTeam.name,
     competition: meta.name || "", kickoff: ev.startTimestamp,
     market: recordDraft.market, selection: recordDraft.selection, label: recordDraft.label,
+    line: recordDraft.line ?? null,
     odd: round2(odd), stake: round2(stake), prob: recordDraft.prob, edge: recordDraft.edge,
     probPoisson: recordDraft.probPoisson ?? null, probDixon: recordDraft.probDixon ?? null,
     probSansSaison: recordDraft.probSansSaison ?? null, probSansPondération: recordDraft.probSansPondération ?? null,
@@ -2712,7 +2876,9 @@ function goToBottomTab(tab) {
   });
   updateBottomBar();
 }
-function marketLabel(m) {
+function marketLabel(m, line = null) {
+  if (m === "ou") return `Over/Under${line !== null && line !== undefined ? ` ${String(line).replace(".", ",")}` : ""}`;
+  if (typeof m === "string" && m.startsWith("ou_")) return `Over/Under ${m.slice(3).replace(".", ",")}`;
   return { "1x2": "1X2", over25: "Plus de 2,5 buts", btts: "Les 2 équipes marquent" }[m] || m;
 }
 /* Verdict du duel Poisson vs Dixon-Coles pour un pari réglé (§10 CdC) :
@@ -2736,7 +2902,7 @@ function betItemHTML(b) {
   return `<div class="bet-item">
     <div class="bet-main">
       <div class="bet-match">${esc(b.match)}${b.finalScore ? `<span class="bet-score">${esc(b.finalScore)}</span>` : ""}</div>
-      <div class="bet-sub">${esc(dateTxt)}${b.competition ? " · " + esc(b.competition) : ""} · ${esc(marketLabel(b.market))}</div>
+      <div class="bet-sub">${esc(dateTxt)}${b.competition ? " · " + esc(b.competition) : ""} · ${esc(marketLabel(b.market, b.line))}</div>
       <div class="bet-sel"><b>${esc(b.label)}</b> — cote ${fmt2(b.odd)} · mise ${fmtEUR(b.stake)}${probTxt}${edgeTxt}${clvTxt}${duelTxt}</div>
     </div>
     <div class="bet-side">
@@ -2930,7 +3096,10 @@ function storageInfoHTML() {
   if (s.bets) parts.push(`paris ${s.bets.count} (${fmtSize(s.bets.bytes)})`);
   if (s.predictions) parts.push(`prédictions ${s.predictions.count} matchs (${fmtSize(s.predictions.bytes)})`);
   if (s.snapshots) parts.push(`cotes ${s.snapshots.count} relevés (${fmtSize(s.snapshots.bytes)})`);
-  return parts.length ? `<p class="hint" style="margin:2px 0 6px">Fichiers collectés : ${parts.join(" · ")}</p>` : "";
+  const total = s.totalBytes ?? (s.bets?.bytes || 0) + (s.predictions?.bytes || 0) + (s.snapshots?.bytes || 0);
+  const budget = s.budgetBytes || 70 * 1024 * 1024;
+  const warning = s.withinBudget === false ? ` <span style="color:var(--amber)">Dépassement du budget serveur ; les paris et prédictions sont conservés.</span>` : "";
+  return parts.length ? `<p class="hint" style="margin:2px 0 6px">Fichiers collectés : ${parts.join(" · ")} · Total ${fmtSize(total)} / ${fmtSize(budget)}${warning}</p>` : "";
 }
 
 async function loadOddsConfigIntoUI() {
@@ -3103,7 +3272,7 @@ async function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue, state, modelSectionHTML, oddsSectionHTML };
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

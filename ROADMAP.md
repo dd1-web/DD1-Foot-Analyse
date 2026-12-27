@@ -22,6 +22,8 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Les valeurs sont masquées lorsque la couverture xG ou les échantillons sont insuffisants.
 - Les textes contredisant le modèle ou les délais de collecte sont corrigés.
 - Les compétitions sont centralisées dans `competitions.json` et la matrice initiale des sources/licences est documentée dans `DATA_SOURCES.md`.
+- Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
+- Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
 
 ## Matrice des critères du MVP
 
@@ -31,7 +33,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Source et horodatage de chaque donnée | Partiel : métadonnées ajoutées aux nouvelles prédictions et cotes | Conserver les données brutes avec `retrieved_at`, `event_time` et version de métrique |
 | Matchs incomplets signalés | Partiel : couverture xG, compositions et garde-fou de qualité | Enrichir la qualité par source et par indicateur |
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
-| Probabilités 1X2, Over/Under et BTTS | Partiel : Over/Under 2,5 uniquement | Ajouter les autres lignes disponibles à partir de la distribution de scores |
+| Probabilités 1X2, Over/Under et BTTS | Implémenté : lignes Over/Under disponibles, modèle, value, paris et laboratoire | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
 | Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
@@ -56,7 +58,7 @@ Les ajustements existants sont conservés. Leur apport doit être validé hors �
 
 ### Phase 3 — Cotes et value
 
-La détection de value existe pour les marchés couverts. Restent à faire : autres lignes Over/Under, traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
+La détection de value et les paris Over/Under multi-lignes sont implémentés. Restent à faire : traçabilité complète des lignes/bookmakers et journal exploitable pour le backtest.
 
 ### Phase 4 — Backtesting sérieux
 

@@ -38,7 +38,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 ## Fonctionnalités
 
 - **Matchs sur 5 jours** : 12 compétitions européennes suivies
-- **Cotes du marché actualisées toutes les 10 min** : 1X2, BTTS, Over/Under 2.5, double chance
+- **Cotes du marché actualisées toutes les 10 min** : 1X2, BTTS, Over/Under multi-lignes, double chance
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
@@ -61,6 +61,7 @@ partagé par le client et le backend ; la matrice des sources et licences est da
 - Export CSV disponible depuis la vue « Mes paris »
 - Les données de cotes sont relevées toutes les 10 minutes (`odds_snapshots.jsonl`)
 - Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
+- Le stockage est borné pour rester sous 100 Mo ; la vue « Mes paris » affiche le total et une alerte si les données utilisateur dépassent le budget serveur
 
 ## Sources de données
 
