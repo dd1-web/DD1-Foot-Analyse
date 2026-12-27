@@ -1492,10 +1492,15 @@ function matchCardHTML(ev) {
   let moveBadge = "";
   const mv = state.movesByEvent.get(ev.id);
   if (mv && !isFinished(ev)) {
-    const minOf = obj => { const vals = ["home", "draw", "away"].map(k => obj && obj[k]).filter(v => typeof v === "number"); return vals.length ? Math.min(...vals) : null; };
-    const mOpen = minOf(mv.moveOpenPct), m30 = minOf(mv.move30Pct);
-    if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 10 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
-    else if (m30 !== null && m30 <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix">▼ ${m30.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
+    const worstOf = obj => {
+      const moves = [["home", "1"], ["draw", "N"], ["away", "2"]]
+        .map(([key, label]) => ({ key, label, value: obj && obj[key] }))
+        .filter(move => typeof move.value === "number" && Number.isFinite(move.value));
+      return moves.length ? moves.reduce((worst, move) => move.value < worst.value ? move : worst) : null;
+    };
+    const mOpen = worstOf(mv.moveOpenPct), m30 = worstOf(mv.move30Pct);
+    if (mOpen && mOpen.value <= -10) moveBadge = `<span class="move-chip" title="Cote ${mOpen.label} en baisse de ${Math.abs(mOpen.value).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 10 min) — prix dégradé, tu paierais après la nouvelle"><b class="move-odd">${mOpen.label}</b> ▼ ${mOpen.value.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
+    else if (m30 && m30.value <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide de la cote ${m30.label} relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix"><b class="move-odd">${m30.label}</b> ▼ ${m30.value.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
   }
   let polyBadge = "";
   if (mv && mv.latestPoly && mv.latestOdds && !isFinished(ev)) {
@@ -4470,7 +4475,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
