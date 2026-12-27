@@ -1,4 +1,5 @@
 import importlib.util
+import csv
 import io
 import json
 import os
@@ -149,6 +150,43 @@ class ServerBackoffTests(unittest.TestCase):
             "odd": 1.8, "stake": 10, "eventId": 1,
         }]})
         self.assertIn("Over/Under 1,5", body)
+
+    def test_csv_bets_include_model_and_bookmaker_traceability(self):
+        body = self.server.bets_to_csv({"bets": [{
+            "eventId": 1, "match": "Home vs Away", "market": "1x2", "selection": "1",
+            "modelActive": "avecAbsents", "modelVersion": "xg-poisson-1.1-absences",
+            "modelConfig": {"activeConfig": "avecAbsents", "window": 5},
+            "odds": {
+                "source": "SofaScore", "observedAt": "2026-01-01T00:00:00Z",
+                "bookmakersObservedAt": "2026-01-01T00:01:00Z",
+                "bookmakers": {"winamax_fr": {"home": 2.1, "line": 2.5}},
+            },
+            "composition": {"confirmed": True, "missingNames": ["Absent"]},
+            "absenceImpact": {"status": "validated"},
+        }]})
+        rows = list(csv.reader(io.StringIO(body), delimiter=";"))
+        header, row = rows[0], rows[1]
+        self.assertEqual(row[header.index("modele_config")], "avecAbsents")
+        self.assertIn("winamax_fr", row[header.index("bookmakers")])
+        self.assertEqual(row[header.index("bookmakers_observees")], "2026-01-01T00:01:00Z")
+        self.assertIn("Absent", row[header.index("composition")])
+        self.assertIn("validated", row[header.index("absence_modele")])
+
+    def test_csv_predictions_include_probabilities_and_snapshots(self):
+        body = self.server.predictions_to_csv({"predictions": [{
+            "eventId": 2, "home": "Home", "away": "Away", "kickoff": 1767225600,
+            "consultedAt": "2025-12-31T23:00:00Z", "settled": False,
+            "modelConfig": {"activeConfig": "full"}, "modelVersion": "xg-poisson-1.1-absences",
+            "probs": {"full": {"home": 0.5, "draw": 0.2, "away": 0.3}},
+            "odds": {"bookmakers": {"pinnacle": {"home": 2.0}}},
+            "absenceImpact": {"status": "not_required"},
+        }]})
+        rows = list(csv.reader(io.StringIO(body), delimiter=";"))
+        header, row = rows[0], rows[1]
+        self.assertEqual(row[header.index("event_id")], "2")
+        self.assertIn("full", row[header.index("probas_modele")])
+        self.assertIn("pinnacle", row[header.index("bookmakers")])
+        self.assertIn("not_required", row[header.index("absence_modele")])
 
     def test_odds_payload_metadata(self):
         payload = self.server.build_odds_payload("Home", "Away", "", None)

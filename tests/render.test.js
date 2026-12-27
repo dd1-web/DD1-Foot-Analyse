@@ -168,7 +168,7 @@ try {
   assert.equal(pf.dashboardOpportunities([lateDashboardPrediction]).length, 0);
   const lateConsultationPrediction = { ...dashboardPrediction, consultedAt: new Date((dashboardKickoff + 1) * 1000).toISOString() };
   assert.equal(pf.dashboardOpportunities([lateConsultationPrediction]).length, 0);
-  assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection"]);
+  assert.deepEqual(pf.betsSectionIdsForTab("history"), ["globalDashboardSection", "betsHistorySection", "exportsSection"]);
   assert(!pf.betsSectionIdsForTab("history").includes("betsBankrollSection"));
   assert.deepEqual(pf.betsSectionIdsForTab("bankroll"), ["betsBankrollSection", "betsOddsConfigSection"]);
   console.log("multi-line render tests: OK");
