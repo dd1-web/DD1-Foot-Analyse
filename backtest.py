@@ -436,7 +436,7 @@ def coverage_report(predictions, competitions, snapshots=None):
     rows = {
         int(c["tid"]): {
             "tid": int(c["tid"]), "name": c.get("name", ""), "predictions": 0, "settled": 0,
-            "withOdds": 0, "withXg": 0, "withBookmakers": 0, "snapshots": 0, "sofaSnapshots": 0,
+            "withOdds": 0, "withXg": 0, "withBookmakers": 0, "withComposition": 0, "snapshots": 0, "sofaSnapshots": 0,
             "unibetSnapshots": 0, "polymarketSnapshots": 0,
             "firstPrediction": None, "lastPrediction": None,
             "firstSnapshot": None, "lastSnapshot": None,
@@ -466,6 +466,8 @@ def coverage_report(predictions, competitions, snapshots=None):
         odds = prediction.get("odds") or {}
         if prediction.get("bookmakers") or (isinstance(odds, dict) and odds.get("bookmakers")):
             row["withBookmakers"] += 1
+        if prediction.get("composition"):
+            row["withComposition"] += 1
         quality = prediction.get("dataQuality") or {}
         if (quality.get("homeXgCoverage") or 0) > 0 or (quality.get("awayXgCoverage") or 0) > 0:
             row["withXg"] += 1

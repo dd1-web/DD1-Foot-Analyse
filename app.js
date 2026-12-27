@@ -867,6 +867,7 @@ async function recordPredictionForEvent(d) {
         homeMatches: d.homeAnalysis.n || 0,
         awayMatches: d.awayAnalysis.n || 0,
       },
+      composition: compositionSnapshotForEvent(d.lineups),
       odds: oddsSnapshotForEvent(ev.id, recordedAt),
     });
     await savePredictions();
@@ -1483,6 +1484,27 @@ function countMissingPlayers(lineups) {
     }
   }
   return { count: names.length, names };
+}
+
+function compositionSnapshotForEvent(lineups) {
+  if (!lineups) return null;
+  const missing = countMissingPlayers(lineups);
+  return {
+    confirmed: !!lineups.confirmed,
+    missingCount: missing.count,
+    missingNames: missing.names,
+    homeFormation: (lineups.home && lineups.home.formation) || null,
+    awayFormation: (lineups.away && lineups.away.formation) || null,
+  };
+}
+
+function compositionAlertHTML(lineups) {
+  if (!lineups) return "";
+  const missing = countMissingPlayers(lineups);
+  if (!missing.count) return "";
+  const label = lineups.confirmed ? "Absents confirmés" : "Absents signalés";
+  const names = missing.names.map(name => esc(name)).join(", ");
+  return `<details class="composition-alert"><summary><b>${label} :</b> ${missing.count} · ${names}</summary><p class="hint">Vérifie leur impact avant de retenir une value. Compositions ${lineups.confirmed ? "officielles" : "probables"}.</p></details>`;
 }
 
 async function loadLineupsCount(eventId) {
@@ -2496,6 +2518,7 @@ function modelSectionHTML(ev, homeA, awayA) {
     <h3${unreadNotice ? ' class="model-title-alert"' : ""}>Modèle xG <span class="sub">${sub}</span>${trustBadge}</h3>
     ${noticeHtml}
     ${configDetails}
+    ${compositionAlertHTML(d.lineups)}
     <p class="hint">La recommandation du backtest ne change rien sans ton activation ; la configuration full reste le choix par défaut.</p>
     <p class="hint">Probabilités estimées à partir des xG créés/encaissés (estimations SofaScore), avec ${weightingNote}, <b>stats séparées domicile/extérieur</b> si disponibles, <b>${seasonNote}</b> et ${rhoNote}. Comparées aux probabilités implicites des cotes ; une value reste à confirmer avec ton analyse.</p>
     ${verdict}
@@ -3260,8 +3283,8 @@ function backtestHTML(report) {
     c.unibetSnapshots ? `Unibet ${c.unibetSnapshots}` : "",
     c.polymarketSnapshots ? `Poly ${c.polymarketSnapshots}` : "",
   ].filter(Boolean).join(" · ") || "—";
-  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.withBookmakers || 0}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
-  const coverageHtml = rows ? `<details class="backtest-coverage"><summary>Couverture locale par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Avec books</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
+  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.withBookmakers || 0}</td><td>${c.withComposition || 0}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
+  const coverageHtml = rows ? `<details class="backtest-coverage"><summary>Couverture locale par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Avec books</th><th>Compositions</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
   const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
   const deployment = report.deployment;
   const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
@@ -3496,7 +3519,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent });
+  Object.assign(globalThis.__PF, { state, modelSectionHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
