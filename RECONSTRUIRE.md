@@ -20,14 +20,14 @@ suivantes sont la spécification détaillée de référence.
 > **Stack** : page web unique vanilla (HTML/CSS/JS, aucun framework, aucun build) servie par
 > un petit serveur Python local (`server.py`, stdlib uniquement, port 8080 sur 127.0.0.1)
 > qui fait aussi office de relais pour l'API SofaScore (les appels directs depuis le
-> navigateur sont bloqués par un défi anti-robot 403), relève les cotes toutes les 5 minutes
+> navigateur sont bloqués par un défi anti-robot 403), relève les cotes toutes les 10 minutes
 > en arrière-plan (flux principal + Unibet via Kambi + Polymarket), et sauvegarde les paris
 > dans `historique_bets.json`, exportable en CSV pour Google Sheets.
 >
 > **Écrans** : liste des matchs sur 3 jours (12 compétitions : 9 championnats dont Liga
 > Portugal et Süper Lig, + 3 coupes d'Europe), filtres par championnat, recherche,
 > favoris, cotes 1X2 par carte ; détail d'un match (météo au coup d'envoi, cotes temps
-> réel rafraîchies toutes les 30 s, modèle de Poisson basé sur les xG des 5 derniers
+> réel rafraîchies toutes les 10 min, modèle de Poisson basé sur les xG des 5 derniers
 > matchs avec verdict « favorable/pas de valeur » et mise Kelly prudente, tableaux xG
 > détaillés, compositions et absents certains avec motifs, confrontations directes) ;
 > vue « Mes paris » (enregistrer un pari en cliquant une cote, bankroll réglée
@@ -87,7 +87,7 @@ Navigateur (page app.js)
 server.py (ThreadingHTTPServer, 127.0.0.1:8080)
     ├─ fichiers statiques du dossier (index.html, app.js, style.css, icons/, sw.js…), Cache-Control: no-store
     ├─ relais /api/* ─────────────────────────────► https://www.sofascore.com/api/v1/*
-    ├─ thread de relevés (toutes les 300 s) ──────► SofaScore (fixtures+cotes) + Kambi Unibet + Polymarket Gamma
+    ├─ thread de relevés (toutes les 600 s) ──────► SofaScore (fixtures+cotes) + Kambi Unibet + Polymarket Gamma
     │        └─ écrit odds_snapshots.jsonl (à chaque changement de cote)
     ├─ GET/POST /api/bets ────────────────────────► historique_bets.json
     └─ GET /api/bets/export.csv ──────────────────► CSV tableur (voir §9)
@@ -99,8 +99,8 @@ Météo : navigateur ─► api.open-meteo.com (direct, CORS ouvert, timeout 15 
   locaux sont injoignables) — mode dégradé acceptable.
 - Concurrence réseau cliente : file limitée à 6 requêtes simultanées + déduplication des
   URLs identiques en cours (`fetchJSON` dans app.js), timeout 15 s par requête
-  (AbortController), cache localStorage par type de donnée (settings 24 h, fixtures 5 min,
-  stats de matchs terminés 30 j, classements 6 h, compos 5 min, cotes jamais).
+  (AbortController), cache localStorage par type de donnée (données dynamiques 10 min,
+  settings et saisons 24 h, stats de matchs terminés 30 j, classements 6 h).
 
 ## 5. Sources de données et endpoints exacts
 
@@ -186,7 +186,9 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
 - **Relais** `/api/*` → SofaScore : essaie 3 profils d'agent (Chrome/Android complet,
   Mozilla Android court, curl) jusqu'à une réponse non-401/403/429, `Accept-Encoding: gzip`
   + décompression systématique. Images (logos) relayées en binaire telles quelles.
-- **Thread de relevés** (`snapshot_loop`, toutes les 300 s) : pour les matchs des 48
+  Les hôtes en 401/403/429 passent en backoff serveur progressif (10 min → 20 min → 40 min,
+  maximum 1 h) et le proxy répond 429 pendant cette période.
+- **Thread de relevés** (`snapshot_loop`, toutes les 600 s) : pour les matchs des 48
   prochaines heures des 12 ligues, relève les cotes du flux principal, **Unibet/Kambi**
   (une requête par compétition et par passage) et **Polymarket** (bulk caché 10 min) ;
   n'écrit une ligne dans `odds_snapshots.jsonl` que si les cotes ont changé.
@@ -243,7 +245,7 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
 
 - **En-tête collant** : logo ballon orange (**cliquable = bascule domicile ⇄ bankroll**),
   titre « DD1 FOOT Analyse », interrupteur « Cotes live » (rafraîchissement auto des cotes
-  du détail toutes les 30 s, avec flash visuel sur les cotes modifiées), recherche équipe,
+  du détail toutes les 10 min, avec flash visuel sur les cotes modifiées), recherche équipe,
   bouton Favoris, bouton « Mes paris » (compteur de paris ouverts), bouton « Installer »
   (PWA, visible quand le navigateur propose l'installation), Actualiser, onglets
   Aujourd'hui/Demain/J+2 (toucher un onglet depuis la bankroll ou un détail **ramène

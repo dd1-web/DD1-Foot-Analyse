@@ -29,15 +29,16 @@ const COMPETITIONS = [
 
 const DAY_COUNT = 5;                 // 5 jours de matchs ; 3 onglets visibles, les 2 autres par slide horizontal
 const CACHE_PREFIX = "pf_v1_";
+const REFRESH_INTERVAL = 10 * 60e3;
 const TTL = {
   seasons: 24 * 3600e3,              // statique (saison en cours) — long justifié
-  fixtures: 10 * 60e3,               // données dynamiques → 10 min (uniformisé)
-  teamLast: 10 * 60e3,               // reduced (was 30min) — uniformisé 10 min
+  fixtures: REFRESH_INTERVAL,
+  teamLast: REFRESH_INTERVAL,
   stats: 30 * 24 * 3600e3,           // match terminé = statique — long justifié
-  lineups: 10 * 60e3,                // données dynamiques → 10 min (uniformisé)
-  odds: 10 * 60e3,                   // reduced (was 2min) — uniformisé 10 min
+  lineups: REFRESH_INTERVAL,
+  odds: REFRESH_INTERVAL,
   standings: 6 * 3600e3,             // classement change lentement — long justifié
-  event: 10 * 60e3,                  // reduced (was 30min) — uniformisé 10 min
+  event: REFRESH_INTERVAL,
 };
 
 /* ================= État ================= */
@@ -133,7 +134,7 @@ function cacheGet(key, ttlMs) {
     const raw = localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return null;
     const { t, v } = JSON.parse(raw);
-    if (ttlMs > 0 && Date.now() - t > ttlMs) { localStorage.removeItem(CACHE_PREFIX + key); return null; }
+    if (ttlMs > 0 && Date.now() - t > ttlMs) return null;
     return v;
   } catch (_) { return null; }
 }
@@ -151,7 +152,7 @@ const backoffCount = new Map();   // key -> nombre d'échecs consécutifs
 let running = 0; const queue = [];
 function schedule(fn) {
   return new Promise((resolve, reject) => {
-    const task = () => { running++; fn().then(resolve, reject).finally(() => { running--; pump(); }); };
+    const task = () => { running++; fn().then(resolve, reject).finally(() => { running--; pump(); }).catch(() => {}); };
     queue.push(task); pump();
   });
   function pump() { while (running < 6 && queue.length) queue.shift()(); }
@@ -159,15 +160,15 @@ function schedule(fn) {
 
 async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {}) {
   const key = cacheKey || url;
-  if (!bypass) {
-    const boUntil = backoffUntil.get(key) || 0;
-    if (boUntil > Date.now()) {
+  const boUntil = backoffUntil.get(key) || 0;
+  if (boUntil > Date.now()) {
+    if (!bypass) {
       const hit = cacheGet(key, 0); // sert le cache même expiré pendant le backoff
       if (hit !== null) return hit;
-      const err = new Error("HTTP 403 (backoff actif)");
-      err.code = "backoff";
-      throw err;
     }
+    const err = new Error("HTTP 403 (backoff actif)");
+    err.code = "backoff";
+    throw err;
   }
   if (!bypass && ttl > 0) {
     const hit = cacheGet(key, ttl);
@@ -182,14 +183,14 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
       if (res.status === 403 || res.status === 429) {
         const n = backoffCount.get(key) || 0;
         backoffCount.set(key, n + 1);
-        const delay = Math.min(10 * 60e3 * Math.pow(2, n), 60 * 60e3); // 10min → 20 → 40 → max 1h
+        const delay = Math.min(REFRESH_INTERVAL * Math.pow(2, n), 60 * 60e3); // 10min → 20 → 40 → max 1h
         backoffUntil.set(key, Date.now() + delay);
         throw new Error("HTTP " + res.status);
       }
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       backoffCount.delete(key); backoffUntil.delete(key); // succès → reset backoff
-      if (ttl > 0 && !bypass) cacheSet(key, data);
+      if (ttl > 0) cacheSet(key, data);
       return data;
     } catch (err) {
       /* Mode hors-ligne / dégradé : en cas d'échec réseau ou HTTP et si un cache
@@ -208,7 +209,7 @@ async function fetchJSON(url, { ttl = 0, cacheKey = null, bypass = false } = {})
   const p = schedule(doFetch);
   if (!bypass) {
     inflight.set(key, p);
-    p.finally(() => { if (inflight.get(key) === p) inflight.delete(key); });
+    p.finally(() => { if (inflight.get(key) === p) inflight.delete(key); }).catch(() => {});
   }
   return p;
 }
@@ -534,7 +535,7 @@ async function settlePredictions() {
   let changed = false;
   for (const p of predictionsData.predictions.filter(x => !x.settled)) {
     try {
-      const data = await fetchJSON(`${API}/event/${p.eventId}`, { ttl: 0, bypass: true });
+      const data = await fetchJSON(`${API}/event/${p.eventId}`, { ttl: 0 });
       const ev = data && data.event;
       if (!ev || !ev.status || ev.status.type !== "finished") continue;
       const hs = ev.homeScore && ev.homeScore.current, as_ = ev.awayScore && ev.awayScore.current;
@@ -746,7 +747,7 @@ async function settleOpenBets() {
   let changed = false;
   for (const bet of betsData.bets.filter(b => b.status === "open")) {
     try {
-      const data = await fetchJSON(`${API}/event/${bet.eventId}`, { ttl: 0, bypass: true });
+      const data = await fetchJSON(`${API}/event/${bet.eventId}`, { ttl: 0 });
       const ev = data && data.event;
       if (!ev || !ev.status || ev.status.type !== "finished") continue;
       const hs = ev.homeScore && ev.homeScore.current, as_ = ev.awayScore && ev.awayScore.current;
@@ -813,17 +814,17 @@ function recAttrs(market, sel, label, odd, prob, edge) {
 }
 
 /* ================= Chargement des matchs (5 jours, 3 onglets visibles + slide) ================= */
-async function compSeasonId(tid) {
+async function compSeasonId(tid, bypass = false) {
   const cacheKey = `seasons_${tid}`;
-  const cached = cacheGet(cacheKey, TTL.seasons);
+  const cached = bypass ? null : cacheGet(cacheKey, TTL.seasons);
   if (cached && cached.seasons && cached.seasons[0] && cached.seasons[0].id) return cached.seasons[0].id;
-  const data = await fetchJSON(`${API}/unique-tournament/${tid}/seasons`, { ttl: TTL.seasons, cacheKey });
+  const data = await fetchJSON(`${API}/unique-tournament/${tid}/seasons`, { ttl: TTL.seasons, cacheKey, bypass });
   const seasons = (data && data.seasons) || [];
   return seasons.length ? seasons[0].id : null;
 }
 
-async function loadCompetitionFixtures(comp) {
-  const sid = await compSeasonId(comp.tid);
+async function loadCompetitionFixtures(comp, bypass = false) {
+  const sid = await compSeasonId(comp.tid, bypass);
   if (!sid) return [];
   const windowStart = startOfDay(Date.now()).getTime() / 1000;
   const windowEnd = windowStart + DAY_COUNT * 86400;
@@ -832,11 +833,14 @@ async function loadCompetitionFixtures(comp) {
   for (const kind of ["next", "last"]) {
     for (const pg of pages[kind]) {
       try {
-        const data = await fetchJSON(`${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`, { ttl: TTL.fixtures });
+        const data = await fetchJSON(`${API}/unique-tournament/${comp.tid}/season/${sid}/events/${kind}/${pg}`, { ttl: TTL.fixtures, bypass });
         for (const ev of data.events || []) {
           if (ev.startTimestamp >= windowStart && ev.startTimestamp < windowEnd) seen.set(ev.id, ev);
         }
-      } catch (e) { /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */ }
+      } catch (e) {
+        /* certaines compétitions (ex. Ligue Conférence) n'exposent pas "next" */
+        if (bypass && !String(e.message).startsWith("HTTP 404")) throw e;
+      }
     }
   }
   const list = [...seen.values()].sort((a, b) => a.startTimestamp - b.startTimestamp);
@@ -847,10 +851,9 @@ async function loadCompetitionFixtures(comp) {
 }
 
 async function loadAllFixtures(bypass = false) {
-  if (bypass) ["seasons", "fixtures"].forEach(() => {});
   state.fixturesState = "loading";
   setStatus(`Chargement des matchs des ${DAY_COUNT} prochains jours…`);
-  const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c)));
+  const results = await Promise.allSettled(COMPETITIONS.map(c => loadCompetitionFixtures(c, bypass)));
   const failures = results.filter(r => r.status === "rejected").length;
   renderDayTabs();
   renderLeagueChips();
@@ -864,6 +867,7 @@ async function loadAllFixtures(bypass = false) {
   if (state.fixturesState === "error") renderList();
   queueLazyLoads();
   refreshMoves().then(changed => { if (changed) renderList(); }).catch(() => {});
+  if (bypass && failures) throw new Error(`${failures} compétition(s) indisponible(s)`);
 }
 
 /* ================= Rendu de la liste ================= */
@@ -984,7 +988,7 @@ function matchCardHTML(ev) {
   if (mv && !isFinished(ev)) {
     const minOf = obj => { const vals = ["home", "draw", "away"].map(k => obj && obj[k]).filter(v => typeof v === "number"); return vals.length ? Math.min(...vals) : null; };
     const mOpen = minOf(mv.moveOpenPct), m30 = minOf(mv.move30Pct);
-    if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 5 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
+    if (mOpen !== null && mOpen <= -10) moveBadge = `<span class="move-chip" title="Cote en baisse de ${Math.abs(mOpen).toFixed(0)} % depuis le premier relevé du serveur (relevés toutes les 10 min) — prix dégradé, tu paierais après la nouvelle">▼ ${mOpen.toFixed(0).replace(".", ",")} % depuis l'ouverture</span> `;
     else if (m30 !== null && m30 <= -5) moveBadge = `<span class="move-chip rapid" title="Chute rapide relevée par le serveur sur les ~30 dernières minutes — probable nouvelle (composition, blessure…) déjà intégrée au prix">▼ ${m30.toFixed(0).replace(".", ",")} % en ~30 min</span> `;
   }
   let polyBadge = "";
@@ -1496,7 +1500,7 @@ function weatherSectionHTML(ev, w) {
 }
 
 /* ================= Cotes (une source, rafraîchissement temps réel) ================= */
-async function refreshOddsFor(eventId, bypassCache = true) {
+async function refreshOddsFor(eventId, bypassCache = false) {
   try {
     const data = await fetchJSON(`${API}/event/${eventId}/odds/1/all`, { ttl: TTL.odds, bypass: bypassCache });
     const parsed = parseOdds(data);
@@ -1768,7 +1772,7 @@ function startDetailTimers() {
     const stamp = document.querySelector("[data-odds-updated]");
     if (stamp) stamp.textContent = "actualisées à " + new Date().toLocaleTimeString("fr-FR");
   };
-  state.oddsTimer = setInterval(maybeRefresh, 600000);
+  state.oddsTimer = setInterval(maybeRefresh, REFRESH_INTERVAL);
 }
 
 function updateOddsSections(before, after) {
@@ -2678,10 +2682,10 @@ function renderBetsView() {
     <label class="modal-field" style="margin-top:6px">Clé API The Odds API
       <input id="setOddsApiKey" class="num-input" type="password" placeholder="Coller une nouvelle clé…" autocomplete="off"></label>
     <div class="settings-grid" style="grid-template-columns:1fr 1fr">
-      <label class="modal-field" style="margin-top:6px">Cache (secondes)
-        <input id="setOddsCacheTtl" class="num-input" type="number" step="60" min="60" inputmode="numeric" value="600"></label>
-      <label class="modal-field" style="margin-top:6px">Intervalle poll (secondes)
-        <input id="setOddsPollInterval" class="num-input" type="number" step="60" min="60" inputmode="numeric" value="600"></label>
+      <label class="modal-field" style="margin-top:6px">Cache (secondes, minimum 600)
+        <input id="setOddsCacheTtl" class="num-input" type="number" step="60" min="600" inputmode="numeric" value="600"></label>
+      <label class="modal-field" style="margin-top:6px">Intervalle poll (secondes, minimum 600)
+        <input id="setOddsPollInterval" class="num-input" type="number" step="60" min="600" inputmode="numeric" value="600"></label>
     </div>
     <div style="display:flex;gap:8px;margin-top:12px">
       <button class="btn primary" data-save-odds-config="1" style="flex:1">Enregistrer la configuration</button>
@@ -2702,8 +2706,8 @@ function renderBetsView() {
         ${kpi(`<span class="${modelPnl >= 0 ? "pnl-pos" : "pnl-neg"}">${pnlFmt(modelPnl)}</span>`, "PnL des paris modèle")}
       </div>
       ${stats.clvCount
-        ? `<p class="hint" style="margin-top:10px"><b>CLV moyen (indicatif) : <span class="${stats.avgClv >= 0 ? "pnl-pos" : "pnl-neg"}">${stats.avgClv >= 0 ? "+" : ""}${stats.avgClv.toFixed(1).replace(".", ",")} %</span></b> sur ${stats.clvCount} pari(s) — ${pct1(stats.pctClvPos)} ont battu la dernière cote relevée avant le coup d'envoi. Référence : même bookmaker (relevés du serveur toutes les 5 min), donc indicatif — pas la clôture « sharp ».</p>`
-        : `<p class="hint" style="margin-top:10px">CLV : le serveur relève les cotes toutes les 5 minutes ; la dernière cote avant chaque coup d'envoi sera comparée à la cote prise (indicatif, même bookmaker).</p>`}
+        ? `<p class="hint" style="margin-top:10px"><b>CLV moyen (indicatif) : <span class="${stats.avgClv >= 0 ? "pnl-pos" : "pnl-neg"}">${stats.avgClv >= 0 ? "+" : ""}${stats.avgClv.toFixed(1).replace(".", ",")} %</span></b> sur ${stats.clvCount} pari(s) — ${pct1(stats.pctClvPos)} ont battu la dernière cote relevée avant le coup d'envoi. Référence : même bookmaker (relevés du serveur toutes les 10 min), donc indicatif — pas la clôture « sharp ».</p>`
+        : `<p class="hint" style="margin-top:10px">CLV : le serveur relève les cotes toutes les 10 minutes ; la dernière cote avant chaque coup d'envoi sera comparée à la cote prise (indicatif, même bookmaker).</p>`}
       ${stats.duelCount > 0 ? `<div class="kpi-row" style="margin-top:10px">
         <div class="kpi"><div class="k-lbl">Duel Poisson vs Dixon · Brier moyen</div><div class="k-val">P ${stats.brierPoisson.toFixed(3)} / D <span class="${stats.brierDixon <= stats.brierPoisson ? "pnl-pos" : "pnl-neg"}">${stats.brierDixon.toFixed(3)}</span></div></div>
         <div class="kpi"><div class="k-lbl">Paris où le modèle était plus proche</div><div class="k-val">Poisson ${stats.duelPoissonWins} · Dixon ${stats.duelDixonWins}${stats.duelTies ? ` · égalité ${stats.duelTies}` : ""}</div></div>
@@ -2886,9 +2890,6 @@ function init() {
   $("#refreshBtn").addEventListener("click", async () => {
     $("#refreshBtn").disabled = true;
     try {
-      /* vide les caches fixtures pour forcer un rechargement réel */
-      Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX) && (k.includes("/events/") || k.includes("unique-tournament"))).forEach(k => localStorage.removeItem(k));
-      state.compEvents.clear();
       await loadAllFixtures(true);
       setStatus("Données rechargées à " + new Date().toLocaleTimeString("fr-FR"));
     } catch (e) {

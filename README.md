@@ -53,7 +53,8 @@ l'app : **Mes paris → Comparateur de cotes**.
 
 - Vos paris sont sauvegardés dans `historique_bets.json` (dossier de l'app)
 - Export CSV disponible depuis la vue « Mes paris »
-- Les données de cotes sont relevées toutes les 5 minutes (`odds_snapshots.jsonl`)
+- Les données de cotes sont relevées toutes les 10 minutes (`odds_snapshots.jsonl`)
+- Les actualisations périodiques de SofaScore, Kambi, Polymarket et The Odds API sont calées sur 10 minutes, avec un backoff progressif en cas d'erreur 401, 403 ou 429
 
 ## Sources de données
 
