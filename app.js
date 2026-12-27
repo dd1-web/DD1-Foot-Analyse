@@ -3100,15 +3100,22 @@ async function loadBacktestReport() {
 
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
+  const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
+  const sourceText = c => [
+    c.sofaSnapshots ? `Sofa ${c.sofaSnapshots}` : "",
+    c.unibetSnapshots ? `Unibet ${c.unibetSnapshots}` : "",
+    c.polymarketSnapshots ? `Poly ${c.polymarketSnapshots}` : "",
+  ].filter(Boolean).join(" · ") || "—";
+  const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
+  const coverageHtml = rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
+  const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${coverageHtml}${licenceNote}`;
   }
   const test = report.test;
   const metricText = values => values && values.n
     ? `Brier ${values.brier.toFixed(3)} · Log Loss ${values.logLoss.toFixed(3)} · n=${values.n}`
     : "données insuffisantes";
-  const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
-  const rows = coverage.filter(c => c.predictions > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
   return `<p class="hint">Sélection de la configuration sur la période d'apprentissage, puis évaluation sur une période postérieure. Aucun résultat du test n'est utilisé pour choisir le modèle.</p>
     <div class="kpi-row">
       <div class="kpi"><div class="k-lbl">Apprentissage</div><div class="k-val">${report.train.count}</div></div>
@@ -3116,8 +3123,8 @@ function backtestHTML(report) {
       <div class="kpi"><div class="k-lbl">Configuration choisie</div><div class="k-val">${esc(test.selectedConfig)}</div></div>
     </div>
     <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
-    ${rows ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`}
-    <p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
+    ${coverageHtml}
+    ${licenceNote}`;
 }
 
 async function loadStorageInfo() {

@@ -40,6 +40,15 @@ Pour chaque compétition, l’audit doit renseigner : nombre de matchs couverts,
 | Understat | Explorer manuellement sans supposer que le scraping ou la redistribution est autorisé |
 | TheStatsAPI | Option payante à évaluer uniquement après preuve d’amélioration et validation des droits |
 
+## Usage déclaré et relevé documentaire — 27 décembre 2026
+
+- Usage déclaré par le propriétaire : **personnel, non commercial, pour son propre plaisir**.
+- Cette déclaration ne vaut pas autorisation de redistribution ou de commercialisation des données des tiers.
+- [Open-Meteo](https://open-meteo.com/en/terms) réserve son API gratuite à un usage non commercial et publie les données sous [CC BY 4.0](https://open-meteo.com/en/licence) : l'attribution et le lien de licence sont ajoutés dans le pied de page.
+- [The Odds API](https://the-odds-api.com/terms-and-conditions.html) permet l'affichage dans une application, mais interdit de revendre ou redistribuer ses données comme produit de données autonome.
+- [Polymarket](https://polymarket.com/tos) contient des restrictions sur l'extraction et l'exploitation commerciale des données ; les conditions SofaScore et Unibet/Kambi restent à relire manuellement dans leur version applicable.
+- Le champ `licenceStatus` du rapport local reste `à_valider_manuellement` : la présence de données ou l'usage personnel déclaré ne constitue pas une validation de licence.
+
 ## Règles de conservation et de validation
 
 - Conserver les données brutes avec `source`, `retrieved_at`, `event_time`, `competition_id`, `match_id` et la version de la métrique.
@@ -47,4 +56,4 @@ Pour chaque compétition, l’audit doit renseigner : nombre de matchs couverts,
 - Mesurer la couverture réelle par compétition avant d’annoncer une couverture européenne homogène.
 - Ne pas intégrer une source gratuite sans avoir vérifié ses licences, quotas et droits de redistribution.
 - Budget conservateur : 15 Mo de cache navigateur, 5 Mo par miroir utilisateur, 40 Mo de relevés et 70 Mo pour le dossier serveur. Les nouveaux plafonds n’effacent pas les fichiers serveurs de paris/prédictions ; les miroirs locaux surdimensionnés sont ignorés et un dépassement est signalé dans `/api/storage`.
-- `/api/backtest` produit aussi une couverture locale par compétition. Le champ `licenceStatus` reste `à_valider_manuellement` : aucun droit de redistribution n'est déduit de la présence de données.
+- `/api/backtest` produit aussi une couverture locale par compétition : prédictions, xG, relevés et sources SofaScore/Unibet/Polymarket. Les nouveaux relevés portent `competitionId` ; les anciens sont rattachés par `eventId`, et `unmappedSnapshots` signale ceux qui ne peuvent pas être rattachés. Le champ `licenceStatus` reste `à_valider_manuellement` : aucun droit de redistribution n'est déduit de la présence de données.

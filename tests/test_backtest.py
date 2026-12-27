@@ -75,6 +75,23 @@ class BacktestTests(unittest.TestCase):
         prediction["odds"]["observedAt"] = datetime.fromtimestamp(kickoff + 1, tz=timezone.utc).isoformat()
         self.assertIsNone(backtest.market_probability(prediction["odds"], "home", kickoff))
 
+    def test_coverage_links_snapshots_to_competitions(self):
+        predictions = [self.prediction(1), self.prediction(2)]
+        snapshots = [
+            {"eventId": 1, "competitionId": 17, "ts": 100, "odds": {"home": 2}, "unibet": {"home": 2}, "poly": {"home": 2}},
+            {"eventId": 2, "ts": 200, "odds": {"home": 2}},
+            {"eventId": 999, "ts": 300, "odds": {"home": 2}},
+        ]
+        report = backtest.coverage_report(predictions, [{"tid": 17, "name": "Premier League"}], snapshots)
+        row = report["competitions"][0]
+        self.assertEqual(row["predictions"], 2)
+        self.assertEqual(row["snapshots"], 2)
+        self.assertEqual(row["sofaSnapshots"], 2)
+        self.assertEqual(row["unibetSnapshots"], 1)
+        self.assertEqual(row["polymarketSnapshots"], 1)
+        self.assertEqual(report["unmappedSnapshots"], 1)
+        self.assertEqual(row["coverageStatus"], "données_locales")
+
 
 if __name__ == "__main__":
     unittest.main()

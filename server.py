@@ -751,7 +751,7 @@ def poll_once(season_cache):
             with SNAP_LOCK:
                 if LAST_ODDS.get(eid) == combined:
                     continue
-                row = {"ts": int(now), "eventId": eid, "kickoff": kick, "odds": odds}
+                row = {"ts": int(now), "eventId": eid, "kickoff": kick, "competitionId": tid, "odds": odds}
                 if unibet:
                     row["unibet"] = unibet
                 if poly:
@@ -949,7 +949,7 @@ class Handler(SimpleHTTPRequestHandler):
             predictions = data.get("predictions") if isinstance(data, dict) else []
             if not isinstance(predictions, list):
                 predictions = []
-            report = backtest.build_backtest_report(predictions, COMPETITIONS_CONFIG)
+            report = backtest.build_backtest_report(predictions, COMPETITIONS_CONFIG, read_snapshots())
             self._send(200, "application/json", json.dumps(report, ensure_ascii=False).encode("utf-8"))
         except Exception as e:
             self._send(500, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))

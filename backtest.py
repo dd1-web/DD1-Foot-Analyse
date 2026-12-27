@@ -225,17 +225,31 @@ def metric(records, config=None, issues=None, market=False):
     }
 
 
-def coverage_report(predictions, competitions):
+def _competition_tid(prediction, by_name):
+    tid = prediction.get("competitionId")
+    if tid is None:
+        tid = by_name.get(prediction.get("competition") or prediction.get("league"))
+    try:
+        return int(tid)
+    except (TypeError, ValueError):
+        return None
+
+
+def coverage_report(predictions, competitions, snapshots=None):
     competitions = competitions or []
     by_name = {c.get("name"): int(c["tid"]) for c in competitions if c.get("name") and c.get("tid") is not None}
     rows = {
         int(c["tid"]): {
-            "tid": int(c["tid"]), "name": c.get("name", ""), "predictions": 0,
-            "withOdds": 0, "withXg": 0, "firstPrediction": None, "lastPrediction": None,
+            "tid": int(c["tid"]), "name": c.get("name", ""), "predictions": 0, "settled": 0,
+            "withOdds": 0, "withXg": 0, "snapshots": 0, "sofaSnapshots": 0,
+            "unibetSnapshots": 0, "polymarketSnapshots": 0,
+            "firstPrediction": None, "lastPrediction": None,
+            "firstSnapshot": None, "lastSnapshot": None,
             "licenceStatus": "à_valider_manuellement",
         }
         for c in competitions if c.get("tid") is not None
     }
+    prediction_by_event = {}
     unmapped = 0
     for prediction in predictions or []:
         if not isinstance(prediction, dict):
@@ -243,18 +257,15 @@ def coverage_report(predictions, competitions):
         kickoff = parse_timestamp(prediction.get("kickoff"))
         if kickoff is None:
             continue
-        tid = prediction.get("competitionId")
-        if tid is None:
-            tid = by_name.get(prediction.get("competition") or prediction.get("league"))
-        try:
-            tid = int(tid)
-        except (TypeError, ValueError):
-            tid = None
+        if prediction.get("eventId") is not None:
+            prediction_by_event[str(prediction.get("eventId"))] = prediction
+        tid = _competition_tid(prediction, by_name)
         if tid not in rows:
             unmapped += 1
             continue
         row = rows[tid]
         row["predictions"] += 1
+        row["settled"] += int(bool(prediction.get("settled")))
         if prediction.get("odds"):
             row["withOdds"] += 1
         quality = prediction.get("dataQuality") or {}
@@ -262,18 +273,45 @@ def coverage_report(predictions, competitions):
             row["withXg"] += 1
         row["firstPrediction"] = kickoff if row["firstPrediction"] is None else min(row["firstPrediction"], kickoff)
         row["lastPrediction"] = kickoff if row["lastPrediction"] is None else max(row["lastPrediction"], kickoff)
+    unmapped_snapshots = 0
+    for snapshot in snapshots or []:
+        if not isinstance(snapshot, dict):
+            continue
+        tid = snapshot.get("competitionId")
+        if tid is None:
+            prediction = prediction_by_event.get(str(snapshot.get("eventId")))
+            if prediction is not None:
+                tid = _competition_tid(prediction, by_name)
+        try:
+            tid = int(tid)
+        except (TypeError, ValueError):
+            tid = None
+        if tid not in rows:
+            unmapped_snapshots += 1
+            continue
+        row = rows[tid]
+        row["snapshots"] += 1
+        row["sofaSnapshots"] += int(bool(snapshot.get("odds")))
+        row["unibetSnapshots"] += int(bool(snapshot.get("unibet")))
+        row["polymarketSnapshots"] += int(bool(snapshot.get("poly")))
+        observed = parse_timestamp(snapshot.get("ts") or snapshot.get("collectedAt"))
+        if observed is not None:
+            row["firstSnapshot"] = observed if row["firstSnapshot"] is None else min(row["firstSnapshot"], observed)
+            row["lastSnapshot"] = observed if row["lastSnapshot"] is None else max(row["lastSnapshot"], observed)
     result = []
     for row in rows.values():
         row["firstPrediction"] = iso_timestamp(row["firstPrediction"])
         row["lastPrediction"] = iso_timestamp(row["lastPrediction"])
-        row["coverageStatus"] = "données_locales" if row["predictions"] else "aucune_donnée_locale"
+        row["firstSnapshot"] = iso_timestamp(row["firstSnapshot"])
+        row["lastSnapshot"] = iso_timestamp(row["lastSnapshot"])
+        row["coverageStatus"] = "données_locales" if row["predictions"] or row["snapshots"] else "aucune_donnée_locale"
         result.append(row)
-    return {"competitions": result, "unmapped": unmapped}
+    return {"competitions": result, "unmapped": unmapped, "unmappedSnapshots": unmapped_snapshots}
 
 
-def build_backtest_report(predictions, competitions=None):
+def build_backtest_report(predictions, competitions=None, snapshots=None):
     records, invalid = prepare_records(predictions)
-    coverage = coverage_report(predictions, competitions)
+    coverage = coverage_report(predictions, competitions, snapshots)
     if len(records) < 4:
         return {
             "status": "insufficient_data",

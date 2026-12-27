@@ -60,12 +60,16 @@ try {
       model: { n: 10, brier: 0.2, logLoss: 0.5 },
       market: { n: 8, brier: 0.3, logLoss: 0.6 },
     },
-    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, coverageStatus: "données_locales" }] },
+    coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
   assert(backtestHtml.includes("Premier League"));
   assert(backtestHtml.includes("full"));
+  assert(backtestHtml.includes("Unibet 2"));
+  assert(backtestHtml.includes("Relevés"));
   assert(backtestHtml.includes("licences"));
-  assert(pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2 }).includes("Pas assez de données"));
+  const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
+  assert(insufficientHtml.includes("Pas assez de données"));
+  assert(insufficientHtml.includes("Premier League"));
   console.log("multi-line render tests: OK");
 } catch (err) {
   console.error(err);

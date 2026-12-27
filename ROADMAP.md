@@ -25,6 +25,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 - Stockage borné : cache navigateur 15 Mo, miroirs utilisateurs 5 Mo chacun, relevés 40 Mo et dossier serveur 70 Mo ; les miroirs locaux surdimensionnés sont ignorés, les fichiers serveurs sont conservés et un dépassement est signalé.
 - Over/Under étendu à toutes les lignes disponibles : probabilités, value, enregistrement, règlement, export CSV et laboratoire automatique, avec compatibilité des anciens paris 2,5 buts.
 - Backtest chronologique initial (`/api/backtest`) : sélection de la configuration sur le passé, évaluation sur le futur, exclusion des données post-coup d'envoi et rapport de couverture locale.
+- Couverture locale enrichie avec les relevés de cotes et leurs sources par compétition, avec rattachement des anciens relevés par identifiant de match.
 
 ## Matrice des critères du MVP
 
@@ -41,13 +42,13 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | Cotes horodatées et marge traitée | Partiel : normalisation et horodatage existants/ajoutés | Conserver les lignes et bookmakers dans les exports et les backtests |
 | Backtest chronologique | Partiel : hold-out v1 sur les prédictions locales horodatées | Ajouter les imports historiques multi-saisons et les tests d'ablation hors échantillon |
 | Affichage « aucune opportunité » | Implémenté, avec statut « données insuffisantes » | Conserver ce comportement dans toutes les vues |
-| Couverture et licences documentées | Partiel : matrice initiale dans `DATA_SOURCES.md` | Mesurer les champs/couvertures et valider les licences avant publication |
+| Couverture et licences documentées | Partiel : matrice initiale, usage personnel non commercial déclaré et couverture locale observable | Mesurer la couverture externe et relire les licences avant toute diffusion ou monétisation |
 
 ## Prochaines phases de la roadmap
 
 ### Phase 0 — Audit des données
 
-La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. Reste à mesurer les champs et historiques par compétition et à valider les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
+La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. L'usage est déclaré personnel et non commercial ; le rapport local mesure les prédictions et relevés disponibles, mais pas la couverture externe exhaustive. Reste à mesurer les champs et historiques par compétition et à relire les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
 
 ### Phase 1 — Prototype statistique gratuit
 
