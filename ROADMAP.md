@@ -15,6 +15,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 ## Corrections de cette passe
 
 - Interdiction d'enregistrer une prédiction ou un pari après le coup d'envoi.
+- Audit temporal des prédictions dans le rapport de backtest : total, valides, anomalies post-coup d’envoi ou horodatages manquants, avec les 100 premiers détails ; aucune donnée historique n’est modifiée.
 - Historique des statistiques limité aux matchs antérieurs au coup d'envoi du match analysé ; pas de classement actuel utilisé pour une analyse rétrospective.
 - Les matchs passés ou en cours sont présentés comme des analyses rétrospectives, sans value pré-match.
 - Les nouvelles prédictions et les nouveaux paris pré-match contiennent la version du modèle, ses paramètres, les sources et la qualité des données.
@@ -49,7 +50,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 | xG/xGA sur 5, 10 et 20 matchs | Implémenté, avec filtrage temporel corrigé | Valider la couverture sur les compétitions réellement disponibles |
 | Probabilités 1X2, Over/Under et BTTS | Implémenté : 1X2/BTTS et Over/Under 1,5 et 2,5 visibles ; autres lignes calculées mais masquées | Valider la couverture des lignes par source et par compétition |
 | Modèle de base reproductible | Partiel : version et paramètres enregistrés pour les nouvelles prédictions | Versionner aussi les données et les paramètres historiques |
-| Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées | Auditer les anciennes prédictions dont l'horodatage est postérieur au coup d'envoi |
+| Prédictions enregistrées avant le match | Corrigé pour les nouvelles entrées et audité pour l’historique dans le rapport de backtest | Résoudre les anomalies listées avant de réutiliser les anciennes prédictions |
 | Aucune fuite de données post-match | Corrigé pour les nouvelles analyses | Ne pas utiliser de données historiques non horodatées dans un backtest |
 | Cotes horodatées et marge traitée | Partiel : normalisation, horodatage et bookmakers conservés dans les nouvelles prédictions | Étendre les lignes et bookmakers aux exports CSV et aux anciennes données |
 | Backtest chronologique | Partiel : hold-out v2 avec calibration, ablations appariées et recommandation activable manuellement | Ajouter les imports historiques multi-saisons, le réentraînement validé et les ablations des variables non encore couvertes |
@@ -60,7 +61,7 @@ Ce document suit l'avancement sans réécrire les fonctionnalités déjà implé
 
 ### Phase 0 — Audit des données
 
-La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. L'usage est déclaré personnel et non commercial ; le rapport local mesure les prédictions et relevés disponibles, mais pas la couverture externe exhaustive. Reste à mesurer les champs et historiques par compétition et à relire les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
+La matrice initiale est créée dans `DATA_SOURCES.md`, et les compétitions sont centralisées dans `competitions.json`. L'usage est déclaré personnel et non commercial ; le rapport local mesure les prédictions et relevés disponibles, mais pas la couverture externe exhaustive. Il inclut aussi un audit temporal des prédictions, sans modifier l’historique. Reste à mesurer les champs et historiques par compétition et à relire les licences. Ne pas intégrer StatsBomb, Football-Data ou Understat sans vérifier les droits et la couverture.
 
 ### Phase 1 — Prototype statistique gratuit
 

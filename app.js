@@ -3276,6 +3276,29 @@ function backtestBookmakerHTML(groups) {
   return rows ? `<details><summary>Cotes par bookmaker — test</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Bookmaker</th><th>n</th><th>Brier modèle</th><th>Brier marché</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
 }
 
+function backtestAuditHTML(audit) {
+  if (!audit) return "";
+  const reasonLabels = {
+    kickoff_manquant: "coup d’envoi manquant",
+    consultation_manquante: "consultation manquante",
+    apres_coup_envoi: "enregistrée après le coup d’envoi",
+    entree_invalide: "entrée invalide",
+  };
+  const details = (audit.details || []).map((item, index) => {
+    const entry = item || {};
+    const reasons = (Array.isArray(entry.reasons) ? entry.reasons : [entry.reason]).filter(Boolean)
+      .map(reason => reasonLabels[reason] || reason).join(", ");
+    const label = entry.match || (entry.eventId !== null && entry.eventId !== undefined ? `Match ${entry.eventId}` : `Entrée ${(entry.index ?? index) + 1}`);
+    return `<tr><td>${esc(label)}</td><td>${esc(reasons)}</td><td>${esc(entry.kickoff || "—")}</td><td>${esc(entry.consultedAt || "—")}</td></tr>`;
+  }).join("");
+  const note = `<p class="hint">${audit.valid || 0} valide(s) sur ${audit.total || 0} · ${audit.postKickoff || 0} après le coup d’envoi · ${audit.missingTimestamps || 0} avec horodatage manquant.</p>`;
+  const table = details
+    ? `<div class="table-wrap"><table class="model-table"><thead><tr><th>Match</th><th>Anomalie</th><th>Coup d’envoi</th><th>Consultation</th></tr></thead><tbody>${details}</tbody></table></div>`
+    : `<p class="hint">Aucun enregistrement post-coup d’envoi ou horodatage manquant détecté.</p>`;
+  const truncated = audit.detailsTruncated ? `<p class="hint">Seules les 100 premières anomalies sont affichées.</p>` : "";
+  return `<details class="prediction-audit"><summary>Audit des prédictions — ${audit.invalid || 0} anomalie(s)</summary>${note}${table}${truncated}</details>`;
+}
+
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
   const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
@@ -3287,12 +3310,13 @@ function backtestHTML(report) {
   const rows = coverage.filter(c => c.predictions > 0 || c.snapshots > 0).map(c => `<tr><td>${esc(c.name)}</td><td>${c.predictions}</td><td>${c.withOdds}</td><td>${c.withXg}</td><td>${c.withBookmakers || 0}</td><td>${c.withComposition || 0}</td><td>${c.snapshots || 0}</td><td>${esc(sourceText(c))}</td><td>${esc(c.coverageStatus)}</td></tr>`).join("");
   const coverageHtml = rows ? `<details class="backtest-coverage"><summary>Couverture locale par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Prédictions</th><th>Avec cotes</th><th>Avec xG</th><th>Avec books</th><th>Compositions</th><th>Relevés</th><th>Sources</th><th>Couverture</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : `<p class="hint">Aucune couverture locale renseignée pour le moment.</p>`;
   const licenceNote = `<p class="hint">Les licences et les droits de redistribution restent à valider manuellement par compétition ; ce rapport ne les valide pas automatiquement.</p>`;
+  const auditHtml = backtestAuditHTML(report.predictionAudit);
   const deployment = report.deployment;
   const recommended = deployment && PRED_CONFIGS.includes(deployment.recommendedConfig) ? deployment.recommendedConfig : "full";
   const canChangeModel = deployment && recommended !== activeModelConfig();
   const deploymentHtml = deployment ? `<p class="hint"><b>Configuration active :</b> ${esc(activeModelConfig())} · <b>Recommandation :</b> ${esc(modelConfigLabel(recommended))} — ${esc(deployment.reason || "")}</p>${canChangeModel ? `<button class="btn mini primary" data-activate-model="${esc(recommended)}">Activer ${esc(modelConfigLabel(recommended))}</button>` : ""}` : "";
   if (report.status !== "ok") {
-    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${coverageHtml}${licenceNote}`;
+    return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${deploymentHtml}${auditHtml}${coverageHtml}${licenceNote}`;
   }
   const test = report.test;
   const ciText = (values, key) => values && values[key] && values[key][0] !== null
@@ -3310,6 +3334,7 @@ function backtestHTML(report) {
     <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
     <p class="hint">${esc(report.uncertaintyMethod || "Intervalles approximatifs à 95 %")} ; les petits échantillons restent indicatifs.</p>
     ${deploymentHtml}
+    ${auditHtml}
     ${coverageHtml}
     ${backtestCalibrationHTML(test.calibration)}
     ${backtestAblationHTML(test.ablation)}
