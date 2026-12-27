@@ -43,5 +43,6 @@ jobs:
           node tests/absence.test.js
           node tests/history_order.test.js
           node tests/evolution.test.js
+          node tests/window20.test.js
       - name: Server regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'

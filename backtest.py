@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timezone
 
 
-CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents"]
+CONFIGS = ["full", "poisson", "dixon", "sansSaison", "sansPondération", "avecAbsents", "fenetre20"]
 AUTO_EVOLUTION_CONFIGS = list(CONFIGS)
 BASE_ISSUES = ["home", "draw", "away", "over25", "btts"]
 MIN_DEPLOY_TOTAL = 500
@@ -728,6 +728,7 @@ ADJUSTMENT_COMPARISONS = [
     ("pondération", "Pondération", "full", "sansPondération"),
     ("dixon", "Dixon-Coles", "dixon", "poisson"),
     ("absences", "Absents", "avecAbsents", "full"),
+    ("fenêtre20", "Fenêtre 20 pondérée", "fenetre20", "full"),
 ]
 
 

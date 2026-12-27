@@ -82,6 +82,18 @@ async function main() {
   assert.equal(await pf.applyAutomaticEvolution(report(decision({ status: "insufficient_data", action: "none" }))), false);
   assert.equal(pf.state.activeModelConfig, "full");
 
+  await useSettings({ activeModelConfig: "full", autoEvolution: true, modelEvolution: [] });
+  const windowActivation = decision({ toConfig: "fenetre20", candidateTestMatches: 150 });
+  assert.equal(await pf.applyAutomaticEvolution(report(windowActivation)), true);
+  assert.equal(pf.state.activeModelConfig, "fenetre20");
+  assert.equal(pf.activeModelConfig(), "fenetre20");
+  saved = JSON.parse(store.get("dd1_bets_v1"));
+  assert.equal(saved.settings.activeModelValidation.config, "fenetre20");
+
+  await useSettings({ activeModelConfig: "full", autoEvolution: true, modelEvolution: [] });
+  assert.equal(await pf.applyAutomaticEvolution(report(decision({ toConfig: "fenetre20", candidateTestMatches: 149 }))), false);
+  assert.equal(pf.state.activeModelConfig, "full");
+
   const automaticHtml = pf.backtestHTML({
     status: "insufficient_data",
     reason: "test",
