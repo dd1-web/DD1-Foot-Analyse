@@ -3098,6 +3098,31 @@ async function loadBacktestReport() {
   } catch (_) {}
 }
 
+function backtestCalibrationHTML(bins) {
+  const rows = (bins || []).filter(b => b && b.n).map(b => `<tr><td>${(100 * b.lower).toFixed(0)}–${(100 * b.upper).toFixed(0)} %</td><td>${b.n}</td><td>${(100 * b.meanProbability).toFixed(1)} %</td><td>${(100 * b.observedRate).toFixed(1)} %</td></tr>`).join("");
+  return rows ? `<details><summary>Calibration du modèle — 5 tranches</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Probabilité</th><th>n</th><th>Moyenne prédite</th><th>Résultats observés</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
+}
+
+function backtestAblationHTML(ablation) {
+  const rows = Object.entries(ablation || {}).filter(([, values]) => values && values.n).map(([config, values]) => {
+    const delta = Number(values.deltaBrier);
+    const deltaText = Number.isFinite(delta) ? `${delta >= 0 ? "+" : ""}${delta.toFixed(3)}` : "—";
+    return `<tr><td>${esc(config)}</td><td>${values.n}</td><td>${values.selected.brier.toFixed(3)}</td><td>${values.config.brier.toFixed(3)}</td><td>${deltaText}</td></tr>`;
+  }).join("");
+  return rows ? `<details><summary>Ablations hors échantillon</summary><p class="hint">Δ Brier = configuration − sélection ; un positif favorise la sélection.</p><div class="table-wrap"><table class="model-table"><thead><tr><th>Configuration</th><th>n</th><th>Brier sélection</th><th>Brier config.</th><th>Δ Brier</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
+}
+
+function backtestCompetitionHTML(groups) {
+  const rows = Object.values(groups || {}).filter(group => group && group.count).map(group => {
+    const modelN = group.model ? group.model.n : 0;
+    const marketN = group.market ? group.market.n : 0;
+    const modelBrier = modelN ? group.model.brier.toFixed(3) : "—";
+    const marketBrier = marketN ? group.market.brier.toFixed(3) : "—";
+    return `<tr><td>${esc(group.name)}</td><td>${group.count}</td><td>${modelN} / ${marketN}</td><td>${modelBrier}</td><td>${marketBrier}</td></tr>`;
+  }).join("");
+  return rows ? `<details><summary>Test par compétition</summary><div class="table-wrap"><table class="model-table"><thead><tr><th>Compétition</th><th>Matchs</th><th>n modèle / marché</th><th>Brier modèle</th><th>Brier marché</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "";
+}
+
 function backtestHTML(report) {
   if (!report) return `<p class="hint">${BETS_URL ? "Chargement du backtest chronologique…" : "Le backtest chronologique nécessite le serveur local actif."}</p>`;
   const coverage = report.coverage && Array.isArray(report.coverage.competitions) ? report.coverage.competitions : [];
@@ -3113,8 +3138,11 @@ function backtestHTML(report) {
     return `<p class="hint">${esc(report.reason || "Données insuffisantes pour un backtest chronologique.")} ${report.validPredictions || 0} prédiction(s) exploitable(s).</p>${coverageHtml}${licenceNote}`;
   }
   const test = report.test;
+  const ciText = (values, key) => values && values[key] && values[key][0] !== null
+    ? ` · IC95 Brier ${values[key][0].toFixed(3)}–${values[key][1].toFixed(3)}`
+    : "";
   const metricText = values => values && values.n
-    ? `Brier ${values.brier.toFixed(3)} · Log Loss ${values.logLoss.toFixed(3)} · n=${values.n}`
+    ? `Brier ${values.brier.toFixed(3)} · Log Loss ${values.logLoss.toFixed(3)} · n=${values.n}${ciText(values, "brierCi95")}`
     : "données insuffisantes";
   return `<p class="hint">Sélection de la configuration sur la période d'apprentissage, puis évaluation sur une période postérieure. Aucun résultat du test n'est utilisé pour choisir le modèle.</p>
     <div class="kpi-row">
@@ -3123,7 +3151,11 @@ function backtestHTML(report) {
       <div class="kpi"><div class="k-lbl">Configuration choisie</div><div class="k-val">${esc(test.selectedConfig)}</div></div>
     </div>
     <p class="hint"><b>Modèle sur le test :</b> ${metricText(test.model)}<br><b>Marché sur les mêmes issues :</b> ${metricText(test.market)}</p>
+    <p class="hint">${esc(report.uncertaintyMethod || "Intervalles approximatifs à 95 %")} ; les petits échantillons restent indicatifs.</p>
     ${coverageHtml}
+    ${backtestCalibrationHTML(test.calibration)}
+    ${backtestAblationHTML(test.ablation)}
+    ${backtestCompetitionHTML(test.byCompetition)}
     ${licenceNote}`;
 }
 

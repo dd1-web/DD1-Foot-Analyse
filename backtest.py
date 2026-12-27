@@ -192,7 +192,66 @@ def clamp_probability(value):
     return min(1 - 1e-9, max(1e-9, value))
 
 
-def metric(records, config=None, issues=None, market=False):
+def empty_metric():
+    return {
+        "n": 0, "brier": None, "logLoss": None, "meanProbability": None,
+        "observedRate": None, "brierCi95": [None, None],
+        "logLossCi95": [None, None], "observedRateCi95": [None, None],
+    }
+
+
+def valid_probability(value):
+    return isinstance(value, (int, float)) and math.isfinite(value) and 0 <= value <= 1
+
+
+def mean_ci(values, upper=None):
+    if len(values) < 2:
+        return [None, None]
+    mean = sum(values) / len(values)
+    variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+    margin = 1.96 * math.sqrt(variance / len(values))
+    low = max(0, mean - margin)
+    high = mean + margin
+    if upper is not None:
+        high = min(upper, high)
+    return [low, high]
+
+
+def wilson_interval(outcomes):
+    if not outcomes:
+        return [None, None]
+    n = len(outcomes)
+    rate = sum(outcomes) / n
+    z = 1.96
+    denominator = 1 + z * z / n
+    centre = (rate + z * z / (2 * n)) / denominator
+    margin = z * math.sqrt(rate * (1 - rate) / n + z * z / (4 * n * n)) / denominator
+    return [max(0, centre - margin), min(1, centre + margin)]
+
+
+def summarize_pairs(pairs):
+    if not pairs:
+        return empty_metric()
+    brier_values = [(probability - outcome) ** 2 for probability, outcome in pairs]
+    log_loss_values = [
+        -(outcome * math.log(probability) + (1 - outcome) * math.log(1 - probability))
+        for probability, outcome in pairs
+    ]
+    outcomes = [outcome for _, outcome in pairs]
+    n = len(pairs)
+    return {
+        "n": n,
+        "brier": sum(brier_values) / n,
+        "logLoss": sum(log_loss_values) / n,
+        "meanProbability": sum(probability for probability, _ in pairs) / n,
+        "observedRate": sum(outcomes) / n,
+        "brierCi95": mean_ci(brier_values, 1),
+        "logLossCi95": mean_ci(log_loss_values),
+        "observedRateCi95": wilson_interval(outcomes),
+    }
+
+
+def metric_pairs(records, config=None, issues=None, market=False):
     if issues is None:
         issues = set()
         for record in records:
@@ -207,22 +266,78 @@ def metric(records, config=None, issues=None, market=False):
                 probability = market_probability(record["odds"], issue, record["kickoff"])
             else:
                 probability = probability_for_issue(record["probs"].get(config, {}), issue)
-            if probability is not None and 0 <= probability <= 1:
+            if valid_probability(probability):
                 pairs.append((clamp_probability(probability), outcome))
-    if not pairs:
-        return {"n": 0, "brier": None, "logLoss": None, "meanProbability": None, "observedRate": None}
-    brier = sum((probability - outcome) ** 2 for probability, outcome in pairs) / len(pairs)
-    log_loss = -sum(
-        outcome * math.log(probability) + (1 - outcome) * math.log(1 - probability)
-        for probability, outcome in pairs
-    ) / len(pairs)
-    return {
-        "n": len(pairs),
-        "brier": brier,
-        "logLoss": log_loss,
-        "meanProbability": sum(probability for probability, _ in pairs) / len(pairs),
-        "observedRate": sum(outcome for _, outcome in pairs) / len(pairs),
-    }
+    return pairs
+
+
+def metric(records, config=None, issues=None, market=False):
+    return summarize_pairs(metric_pairs(records, config, issues, market))
+
+
+def complete_metric(records, configs, issues=None):
+    if issues is None:
+        issues = BASE_ISSUES
+    pairs = {config: [] for config in configs}
+    for record in records:
+        for issue in issues:
+            outcome = result_for_issue(record, issue)
+            if outcome is None:
+                continue
+            probabilities = {}
+            for config in configs:
+                value = probability_for_issue(record["probs"].get(config, {}), issue)
+                if not valid_probability(value):
+                    break
+                probabilities[config] = clamp_probability(value)
+            else:
+                for config in configs:
+                    pairs[config].append((probabilities[config], outcome))
+    return {config: summarize_pairs(values) for config, values in pairs.items()}
+
+
+def paired_probability_pairs(records, config_a, config_b=None, issues=None, market_b=False):
+    if issues is None:
+        issues = BASE_ISSUES
+    pairs_a, pairs_b = [], []
+    for record in records:
+        for issue in issues:
+            outcome = result_for_issue(record, issue)
+            if outcome is None:
+                continue
+            value_a = probability_for_issue(record["probs"].get(config_a, {}), issue)
+            if market_b:
+                value_b = market_probability(record["odds"], issue, record["kickoff"])
+            else:
+                value_b = probability_for_issue(record["probs"].get(config_b, {}), issue)
+            if valid_probability(value_a) and valid_probability(value_b):
+                pairs_a.append((clamp_probability(value_a), outcome))
+                pairs_b.append((clamp_probability(value_b), outcome))
+    return pairs_a, pairs_b
+
+
+def paired_metric(records, config_a, config_b=None, issues=None, market_b=False):
+    pairs_a, pairs_b = paired_probability_pairs(records, config_a, config_b, issues, market_b)
+    return summarize_pairs(pairs_a), summarize_pairs(pairs_b)
+
+
+def calibration_report(records, config, issues=None, market=False, bin_count=5, paired_market=False):
+    if paired_market:
+        pairs_a, pairs_b = paired_probability_pairs(records, config, issues=issues, market_b=True)
+        pairs = pairs_b if market else pairs_a
+    else:
+        pairs = metric_pairs(records, config, issues, market)
+    grouped = [[] for _ in range(bin_count)]
+    for probability, outcome in pairs:
+        index = min(bin_count - 1, int(probability * bin_count))
+        grouped[index].append((probability, outcome))
+    result = []
+    for index, bin_pairs in enumerate(grouped):
+        values = summarize_pairs(bin_pairs)
+        values["lower"] = index / bin_count
+        values["upper"] = (index + 1) / bin_count
+        result.append(values)
+    return result
 
 
 def _competition_tid(prediction, by_name):
@@ -324,15 +439,16 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
     test_count = min(test_count, len(records) - 2)
     split = len(records) - test_count
     train, test = records[:split], records[split:]
-    selection = {}
-    for config in CONFIGS:
-        values = metric(train, config, issues=BASE_ISSUES)
-        if values["n"]:
-            selection[config] = values
+    available = [
+        config for config in CONFIGS
+        if any(issues_for_probs(record["probs"].get(config, {})) for record in train)
+    ]
+    selection_metrics = complete_metric(train, available, BASE_ISSUES)
+    selection = {config: values for config, values in selection_metrics.items() if values["n"]}
     if not selection:
         return {
             "status": "insufficient_data",
-            "reason": "Les configurations du modèle sont indisponibles sur la période d'apprentissage.",
+            "reason": "Les configurations du modèle sont indisponibles sur une base commune de la période d'apprentissage.",
             "validPredictions": len(records),
             "invalidPredictions": invalid,
             "coverage": coverage,
@@ -341,15 +457,50 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
     issues = set()
     for record in test:
         issues.update(issues_for_probs(record["probs"].get(selected, {})))
+    sorted_issues = sorted(issues)
+    model_values, market_values = paired_metric(test, selected, issues=sorted_issues, market_b=True)
     by_issue = {}
-    for issue in sorted(issues):
-        model_values = metric(test, selected, issues=[issue])
-        market_values = metric(test, selected, issues=[issue], market=True)
-        if model_values["n"] or market_values["n"]:
-            by_issue[issue] = {"model": model_values, "market": market_values}
+    for issue in sorted_issues:
+        issue_model, issue_market = paired_metric(test, selected, issues=[issue], market_b=True)
+        if issue_model["n"]:
+            by_issue[issue] = {"model": issue_model, "market": issue_market}
+    ablation = {}
+    for config in CONFIGS:
+        if config == selected:
+            continue
+        config_model, config_values = paired_metric(test, selected, config, issues=sorted_issues)
+        if not config_model["n"]:
+            continue
+        ablation[config] = {
+            "n": config_model["n"],
+            "selected": config_model,
+            "config": config_values,
+            "deltaBrier": config_values["brier"] - config_model["brier"],
+            "deltaLogLoss": config_values["logLoss"] - config_model["logLoss"],
+            "preferred": config if (config_values["brier"], config_values["logLoss"]) < (config_model["brier"], config_model["logLoss"]) else "selected",
+        }
+    competition_names = {
+        str(c.get("tid")): c.get("name", "") for c in competitions or []
+        if c.get("tid") is not None
+    }
+    grouped = {}
+    for record in test:
+        key = str(record.get("competitionId") or record.get("competition") or "unknown")
+        grouped.setdefault(key, []).append(record)
+    by_competition = {}
+    for key, group in grouped.items():
+        competition_model, competition_market = paired_metric(group, selected, issues=sorted_issues, market_b=True)
+        by_competition[key] = {
+            "name": group[0].get("competition") or competition_names.get(key) or key,
+            "count": len(group),
+            "model": competition_model,
+            "market": competition_market,
+        }
+    by_competition = dict(sorted(by_competition.items(), key=lambda item: item[1]["name"]))
     return {
         "status": "ok",
-        "method": "chronological_holdout_v1",
+        "method": "chronological_holdout_v2",
+        "uncertaintyMethod": "IC95 approximatifs pour les pertes ; intervalle de Wilson pour le taux observé",
         "validPredictions": len(records),
         "invalidPredictions": invalid,
         "train": {
@@ -359,10 +510,14 @@ def build_backtest_report(predictions, competitions=None, snapshots=None):
             "count": len(test), "start": iso_timestamp(test[0]["kickoff"]), "end": iso_timestamp(test[-1]["kickoff"]),
             "selectedConfig": selected,
             "selectionOnTrain": selection[selected],
-            "model": metric(test, selected, issues=sorted(issues)),
-            "market": metric(test, selected, issues=sorted(issues), market=True),
+            "model": model_values,
+            "market": market_values,
             "byIssue": by_issue,
-            "configs": {config: metric(test, config) for config in CONFIGS},
+            "configs": {config: metric(test, config, issues=sorted_issues) for config in CONFIGS},
+            "calibration": calibration_report(test, selected, sorted_issues, paired_market=True),
+            "calibrationMarket": calibration_report(test, selected, sorted_issues, market=True, paired_market=True),
+            "ablation": ablation,
+            "byCompetition": by_competition,
         },
         "coverage": coverage,
     }

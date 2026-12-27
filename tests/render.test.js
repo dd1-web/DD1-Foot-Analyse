@@ -57,8 +57,11 @@ try {
     test: {
       count: 2,
       selectedConfig: "full",
-      model: { n: 10, brier: 0.2, logLoss: 0.5 },
+      model: { n: 10, brier: 0.2, logLoss: 0.5, brierCi95: [0.1, 0.3] },
       market: { n: 8, brier: 0.3, logLoss: 0.6 },
+      calibration: [{ lower: 0, upper: 0.2, n: 4, meanProbability: 0.1, observedRate: 0.25 }],
+      ablation: { poisson: { n: 4, selected: { brier: 0.2 }, config: { brier: 0.3 }, deltaBrier: 0.1 } },
+      byCompetition: { 17: { name: "Premier League", count: 2, model: { n: 4, brier: 0.2 }, market: { n: 4, brier: 0.3 } } },
     },
     coverage: { competitions: [{ name: "Premier League", predictions: 6, withOdds: 6, withXg: 6, snapshots: 3, sofaSnapshots: 3, unibetSnapshots: 2, polymarketSnapshots: 1, coverageStatus: "données_locales" }] },
   });
@@ -66,6 +69,10 @@ try {
   assert(backtestHtml.includes("full"));
   assert(backtestHtml.includes("Unibet 2"));
   assert(backtestHtml.includes("Relevés"));
+  assert(backtestHtml.includes("IC95 Brier"));
+  assert(backtestHtml.includes("Calibration du modèle"));
+  assert(backtestHtml.includes("Ablations hors échantillon"));
+  assert(backtestHtml.includes("Test par compétition"));
   assert(backtestHtml.includes("licences"));
   const insufficientHtml = pf.backtestHTML({ status: "insufficient_data", reason: "Pas assez de données", validPredictions: 2, coverage: { competitions: [{ name: "Premier League", predictions: 2, withOdds: 1, withXg: 1, snapshots: 0, coverageStatus: "données_locales" }] } });
   assert(insufficientHtml.includes("Pas assez de données"));

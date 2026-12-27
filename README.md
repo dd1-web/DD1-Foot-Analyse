@@ -42,7 +42,7 @@ Un simple toucher lance l'app et ouvre le navigateur.
 - **Comparateur multi-books** : Winamax, Unibet, Betclic, PMU, Pinnacle
 - **Modèle xG** : Poisson/Dixon-Coles avec verdict « valeur / pas de valeur / données insuffisantes »
 - **Gestion de bankroll** : paper trading, PnL, ROI et calibration indicative
-- **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur et couverture par compétition
+- **Backtest chronologique local** : sélection sur le passé, évaluation sur le futur, calibration, intervalles d’incertitude, ablations appariées et couverture par compétition
 - **Météo au stade** : contexte indicatif
 - **Absents et compositions** : informations collectées périodiquement
 
