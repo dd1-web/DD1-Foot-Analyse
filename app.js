@@ -3036,7 +3036,9 @@ function oddsSectionHTML(ev, homeA, awayA) {
     ${openingNote}
     <details style="margin-bottom:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px;font-weight:600">ℹ️ Comment lire les cotes ?</summary>
       <div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:8px;padding:10px;background:var(--bg2);border-radius:10px;border:1px solid var(--line-soft)">
-        <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote. Ex. cote 4.00 → 25% de probabilité selon le bookmaker (marge incluse).</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">1, N et 2</b> = victoire à domicile, match nul, victoire à l’extérieur. La cote indique le gain total pour 1 € misé : avec 5,00, un gain te rapporte 5 € au total, mise comprise.</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">Probabilité implicite</b> = 1 ÷ cote, puis normalisée pour retirer la marge du bookmaker et obtenir un total de 100 %. Avec 5,00 / 4,00 / 1,56, le calcul brut donne environ 20 % / 25 % / 64 %, puis l’affichage normalisé donne environ <b>18 % / 23 % / 59 %</b>. Ce sont les estimations du marché, pas celles du modèle.</p>
+        <p style="margin-bottom:8px"><b style="color:var(--txt)">▼ / ▲</b> = cote en baisse ou en hausse depuis le relevé de référence. ▼ signifie que la probabilité implicite monte ; ▲ signifie qu’elle descend. Ce n’est pas une prédiction du résultat.</p>
         <p style="margin-bottom:8px"><b style="color:var(--txt)">Référence Polymarket</b> = probabilités tradées par des parieurs avec argent réel. Elle sert de référence de marché, pas de garantie de profit.</p>
         <p style="margin-bottom:0"><b style="color:var(--txt)">Value</b> = quand le modèle xG donne une proba supérieure au marché. Cote verte = le bookmaker paie plus que la vraie probabilité.</p>
       </div>
