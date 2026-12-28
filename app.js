@@ -469,12 +469,12 @@ function currentRho() {
   return typeof r === "number" ? r : 0;
 }
 
-/* Mise de Kelly prudente : fraction configurable (défaut 1/8), plafonnée à 8 % de bankroll */
+/* Mise de Kelly prudente : fraction configurable (défaut 1/8), plafonnée à 8 % de bankroll ; divisée par 2 si la cote est supérieure à 3 */
 function kellyQuarter(p, dec, frac = 0.125) {
   if (!p || !dec || dec <= 1) return null;
   const b = dec - 1;
   const f = (p * b - (1 - p)) / b;
-  return f > 0 ? Math.min(f * frac, 0.08) : null;
+  return f > 0 ? Math.min(f * frac, 0.08) / (dec > 3 ? 2 : 1) : null;
 }
 
 /* Candidats "valeur" : probabilité modèle vs probabilité implicite de la cote (marge retirée) */
@@ -559,7 +559,7 @@ function verdictBanner(cands, quality = null) {
       Le modèle donne <b>${pct(best.p)}</b> de probabilité à « ${esc(best.label)} » (cote ${best.dec.toFixed(2)}),
       contre ${pct(best.fair)} dans le prix du marché — écart de <b>+${(best.edge * 100).toFixed(1).replace(".", ",")} points</b>.
       ${evPct !== null ? `<br>Espérance de rendement (EV) : <b class="${evPct >= 0 ? "pnl-pos" : "pnl-neg"}">${evPct >= 0 ? "+" : ""}${evPct.toFixed(1).replace(".", ",")} %</b> <span class="sub">(EV = p × cote − 1, sur la base du modèle)</span>` : ""}
-      ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel}) : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
+      ${k ? `<span class="kelly">Mise prudente indicative (Kelly ${kLabel})${best.dec > 3 ? " · cote > 3 : mise ÷ 2" : ""} : ≈ ${(k * 100).toFixed(1).replace(".", ",")} % de votre bankroll</span>` : ""}
       <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge, candToRecord(best).line)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
   });
@@ -3708,7 +3708,7 @@ function openRecordModal(ds) {
   const stake = k ? Math.max(1, Math.round(k * bankroll)) : betsData.settings.defaultStake;
   $("#betStakeInput").value = stake;
   $("#betStakeHint").textContent = k
-    ? `Mise par défaut : Kelly ${({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8"} (bankroll ${fmtEUR(bankroll)}). Vous pouvez la modifier.`
+    ? `Mise par défaut : Kelly ${({ "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" })[String(kFrac)] || "1/8"}${oddN > 3 ? " · cote > 3 : mise divisée par 2" : ""} (bankroll ${fmtEUR(bankroll)}). Vous pouvez la modifier.`
     : "Mise par défaut de vos réglages — modifiable. Le pari sera réglé automatiquement au coup de sifflet final.";
   $("#betModal").hidden = false;
   const inp = $("#betOddInput");
