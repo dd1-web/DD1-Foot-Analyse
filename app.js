@@ -1180,9 +1180,10 @@ function computeBetStats(bets) {
     byCompetition: group(b => b.competition || "Autre"),
   };
 }
-function currentBankroll() {
-  const pnl = betsData.bets.filter(b => b.pnl !== null && b.pnl !== undefined).reduce((a, b) => a + (num(b.pnl) || 0), 0);
-  return betsData.settings.startBankroll + pnl;
+function currentBankroll(bets = betsData.bets, startBankroll = betsData.settings.startBankroll) {
+  const pnl = bets.filter(b => b.pnl !== null && b.pnl !== undefined).reduce((a, b) => a + (num(b.pnl) || 0), 0);
+  const openStakes = bets.filter(b => b.status === "open").reduce((a, b) => a + (num(b.stake) || 0), 0);
+  return startBankroll + pnl - openStakes;
 }
 
 /* Diagnostics automatiques : où le modèle se trompe, calculé sur les paris réglés.
@@ -4004,9 +4005,9 @@ function renderBetsView() {
   wrap.innerHTML = `
   <section class="section" id="betsBankrollSection">
     <h3>Bankroll <span class="sub">réglage auto au coup de sifflet final</span></h3>
-    <p class="hint">Cliquez sur une cote (ou « + Paris » dans le modèle d'un match) pour enregistrer un pari : il sera réglé automatiquement dès le résultat connu, et la bankroll se met à jour toute seule. Vos données restent sur l'appareil (${BETS_URL ? "historique_bets.json dans le dossier de l'app" : "stockage du navigateur"}) — pensez à garder une copie du dossier si vous changez de téléphone.</p>
+    <p class="hint">Cliquez sur une cote (ou « + Paris » dans le modèle d'un match) pour enregistrer un pari : il sera réglé automatiquement dès le résultat connu, et la bankroll se met à jour toute seule. Les mises des paris ouverts sont déduites de la bankroll ; supprimer un pari ouvert rembourse sa mise. Vos données restent sur l'appareil (${BETS_URL ? "historique_bets.json dans le dossier de l'app" : "stockage du navigateur"}) — pensez à garder une copie du dossier si vous changez de téléphone.</p>
     <div class="kpi-row">
-      ${kpi(fmtEUR(currentBankroll()), "Bankroll actuelle")}
+      ${kpi(fmtEUR(currentBankroll()), "Bankroll")}
       ${kpi(`<span class="${stats.pnl >= 0 ? "pnl-pos" : "pnl-neg"}">${pnlFmt(stats.pnl)}</span>`, "PnL net réglé")}
       ${kpi(pct1(stats.roi), "ROI (sur mises réglées)")}
       ${kpi(fmtEUR(openExposure), `En jeu · ${openBets.length} pari(s) ouvert(s)`)}
@@ -4525,7 +4526,7 @@ async function init() {
 
 /* Exposé pour les tests automatisés (Node, sans DOM) */
 if (typeof globalThis !== "undefined") {
-  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
+  globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, currentBankroll, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
   Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML, openingOddsForEvent, detailSectionsHTML });
