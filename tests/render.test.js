@@ -98,6 +98,11 @@ try {
   assert(!modelHtml.includes("Modèle à consulter"));
   assert(!modelHtml.includes("<details open"));
   const oddsHtml = pf.oddsSectionHTML(ev, analysis, analysis);
+  assert(oddsHtml.includes("1, N et 2"));
+  assert(oddsHtml.includes("18 % / 23 % / 59 %"));
+  assert(oddsHtml.includes("normalisée"));
+  assert(oddsHtml.includes("▼ / ▲"));
+  assert(!oddsHtml.includes("<details open"));
   assert(modelHtml.includes("Plus de 2,5 buts"));
   assert(modelHtml.includes("Plus de 1,5 buts"));
   assert(!modelHtml.includes("Plus de 3,5 buts"));
