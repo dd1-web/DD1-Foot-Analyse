@@ -220,7 +220,7 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
   Le seuil (défaut 5 pts) et la fraction de Kelly (défaut 1/4, options 1/8–1/2) sont
   **réglables dans Mes paris** (`settings.minEdge` / `settings.kellyFrac`, persistés).
   Mise suggérée par **Kelly prudent** : `f = (p·(c−1) − (1−p)) / (c−1)`, affichée à la
-  fraction réglée, plafonnée à 8 % de bankroll. La fenêtre d'enregistrement affiche
+  fraction réglée, plafonnée à 8 % de bankroll, puis divisée par 2 si la cote est strictement supérieure à 3. La fenêtre d'enregistrement affiche
   « Proba modèle de cette sélection X % (marché Y %) » + lecture explicite
   (Pour le modèle / Contre le modèle / Modèle ≈ marché selon le signe de l'écart) —
   la proba affichée est toujours celle **de la sélection cliquée** (un outsider à 28 %

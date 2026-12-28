@@ -14,6 +14,11 @@ assert(model.over["2.5"] >= model.over["3.5"]);
 assert.equal(model.over25, model.over["2.5"]);
 assert.equal(pf.modelOuProbability(model, "1.5", "under"), 1 - model.over["1.5"]);
 assert.equal(pf.modelOuProbability(model, null, "over"), null);
+assert(Math.abs(pf.kellyQuarter(0.4, 5, 0.125) - 0.015625) < 1e-12);
+assert(Math.abs(pf.kellyQuarter(0.4, 3, 0.125) - 0.0125) < 1e-12);
+assert(Math.abs(pf.kellyQuarter(0.9, 10, 0.125) - 0.04) < 1e-12);
+assert.equal(Math.round(pf.kellyQuarter(0.4, 5, 0.125) * 766.34), 12);
+assert.equal(pf.kellyQuarter(0.4, 2, 0.125), null);
 
 const parsed = pf.parseOdds({
   markets: [
