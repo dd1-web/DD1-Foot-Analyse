@@ -19,6 +19,17 @@ assert(Math.abs(pf.kellyQuarter(0.4, 3, 0.125) - 0.0125) < 1e-12);
 assert(Math.abs(pf.kellyQuarter(0.9, 10, 0.125) - 0.04) < 1e-12);
 assert.equal(Math.round(pf.kellyQuarter(0.4, 5, 0.125) * 766.34), 12);
 assert.equal(pf.kellyQuarter(0.4, 2, 0.125), null);
+const openBet = { status: "open", stake: 24, pnl: null };
+assert.equal(pf.currentBankroll([openBet], 1000), 976);
+assert.equal(Math.round(pf.kellyQuarter(0.4, 5, 0.125) * pf.currentBankroll([openBet], 1000)), 15);
+assert.equal(pf.currentBankroll([], 1000), 1000);
+assert.equal(pf.currentBankroll([{ ...openBet, status: "win", pnl: 96 }], 1000), 1096);
+assert.equal(pf.currentBankroll([{ ...openBet, status: "loss", pnl: -24 }], 1000), 976);
+assert.equal(pf.currentBankroll([
+  { status: "win", stake: 10, pnl: 40 },
+  { status: "loss", stake: 20, pnl: -20 },
+  openBet,
+], 1000), 996);
 
 const parsed = pf.parseOdds({
   markets: [
