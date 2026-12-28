@@ -4005,9 +4005,9 @@ function renderBetsView() {
   wrap.innerHTML = `
   <section class="section" id="betsBankrollSection">
     <h3>Bankroll <span class="sub">réglage auto au coup de sifflet final</span></h3>
-    <p class="hint">Cliquez sur une cote (ou « + Paris » dans le modèle d'un match) pour enregistrer un pari : il sera réglé automatiquement dès le résultat connu, et la bankroll se met à jour toute seule. Les mises des paris ouverts sont déduites de la bankroll disponible ; supprimer un pari ouvert rembourse sa mise. Vos données restent sur l'appareil (${BETS_URL ? "historique_bets.json dans le dossier de l'app" : "stockage du navigateur"}) — pensez à garder une copie du dossier si vous changez de téléphone.</p>
+    <p class="hint">Cliquez sur une cote (ou « + Paris » dans le modèle d'un match) pour enregistrer un pari : il sera réglé automatiquement dès le résultat connu, et la bankroll se met à jour toute seule. Les mises des paris ouverts sont déduites de la bankroll ; supprimer un pari ouvert rembourse sa mise. Vos données restent sur l'appareil (${BETS_URL ? "historique_bets.json dans le dossier de l'app" : "stockage du navigateur"}) — pensez à garder une copie du dossier si vous changez de téléphone.</p>
     <div class="kpi-row">
-      ${kpi(fmtEUR(currentBankroll()), "Bankroll disponible")}
+      ${kpi(fmtEUR(currentBankroll()), "Bankroll")}
       ${kpi(`<span class="${stats.pnl >= 0 ? "pnl-pos" : "pnl-neg"}">${pnlFmt(stats.pnl)}</span>`, "PnL net réglé")}
       ${kpi(pct1(stats.roi), "ROI (sur mises réglées)")}
       ${kpi(fmtEUR(openExposure), `En jeu · ${openBets.length} pari(s) ouvert(s)`)}

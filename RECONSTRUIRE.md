@@ -275,8 +275,7 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
   malade…, date de retour prévue) ; **confrontations directes** (bilan + derniers
   résultats si fournis) ; **informations** (stade complet, arbitre et son historique
   cartons, tour, compétition).
-- **Mes paris / bankroll** (`#betsView`, aussi ouverte par le logo) : KPI bankroll
-  disponible / PnL net / ROI / mises en cours, courbe de PnL cumulé (SVG), réglages
+- **Mes paris / bankroll** (`#betsView`, aussi ouverte par le logo) : KPI bankroll / PnL net / ROI / mises en cours, courbe de PnL cumulé (SVG), réglages
   (capital de départ, mise par défaut, seuil d'écart min., fraction de Kelly) ;
   section « Le modèle a-t-il eu raison ? » (calibration : réussite réelle vs proba
   moyenne annoncée, PnL modèle, CLV moyen indicatif + % de paris ayant battu la
@@ -288,7 +287,7 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
   règle) ; paris en cours (supprimables) ; historique réglé (score final, PnL,
   cote de clôture et CLV par pari) ; bouton **« Exporter tous les paris (CSV tableur) »**.
 - **Fenêtre d'enregistrement** : sélection, proba modèle/écart si connus, cote et mise
-  éditables (mise par défaut = Kelly ¼ de la bankroll disponible si le modèle a une
+  éditables (mise par défaut = Kelly ¼ de la bankroll si le modèle a une
   probabilité, sinon mise par défaut des réglages), enregistrement avec toast.
 - **Barre de navigation basse fixe** (5 onglets, `flex:1 1 0; min-width:0`, `max-width:100vw`,
   libellés tronqués proprement) : Matchs / Paris (badge compteur ouverts) / Bankroll
@@ -331,8 +330,7 @@ allongée (▲). Marchés affichés : 1X2 temps plein, Double chance, Plus/Moins
 ```
 Règlement automatique (`settleOpenBets`) : interroge le détail de l'événement ; s'il est
 `finished`, calcule l'issue selon marché/sélection, PnL = `mise × (cote−1)` si gagné,
-`−mise` si perdu ; récupère la clôture via `/api/closing` et calcule le CLV. Bankroll
-disponible = `startBankroll + Σ PnL réglés − Σ mises des paris ouverts`. Les mises en
+`−mise` si perdu ; récupère la clôture via `/api/closing` et calcule le CLV. Bankroll = `startBankroll + Σ PnL réglés − Σ mises des paris ouverts`. Les mises en
 cours sont ainsi déduites ; supprimer un pari ouvert rembourse sa mise. Le fichier est lu/écrit en entier à chaque
 changement (simple, suffisant pour un usage personnel) + miroir localStorage en secours.
 
