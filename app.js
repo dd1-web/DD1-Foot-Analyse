@@ -525,6 +525,12 @@ function hasSufficientData(quality) {
   return (quality.coverage || 0) >= 0.5 && Math.min(quality.nHome || 0, quality.nAway || 0) >= 5;
 }
 
+const MIN_DISPLAY_PROBABILITY = 0.5;
+
+function isDisplayableValue(candidate) {
+  return !!candidate && typeof candidate.p === "number" && candidate.p >= MIN_DISPLAY_PROBABILITY;
+}
+
 function verdictBanner(cands, quality = null) {
   const sub = "Estimation probabiliste à partir des xG SofaScore et d'hypothèses de pondération (fenêtre 5/10/20 selon disponibilité), à valider par backtesting. Ce n'est pas une garantie : revérifiez les cotes avant de parier.";
   if (!hasSufficientData(quality)) {
@@ -540,12 +546,16 @@ function verdictBanner(cands, quality = null) {
   }
   /* Values retenues : edge >= seuil ET EV > 0 (rentable en théorie, §8.3-8.4 CdC) */
   const aboveEdge = cands.filter(c => c.edge >= minEdge);
-  const values = aboveEdge.filter(c => c.ev !== null && c.ev !== undefined && c.ev > 0).sort((a, b) => b.edge - a.edge);
+  const positiveEV = aboveEdge.filter(c => c.ev !== null && c.ev !== undefined && c.ev > 0);
+  const values = positiveEV.filter(isDisplayableValue).sort((a, b) => b.edge - a.edge);
   if (!values.length) {
+    const hasBelowDisplayProbability = positiveEV.some(c => !isDisplayableValue(c));
     const hasEdgeButNegativeEV = aboveEdge.some(c => c.ev === null || c.ev === undefined || c.ev <= 0);
-    const reason = hasEdgeButNegativeEV
-      ? `Des écarts ≥ ${Math.round(minEdge * 100)} % sont détectés mais l'espérance de rendement (EV) est nulle ou négative : la cote est insuffisante pour rentabiliser l'écart.`
-      : "Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, Over/Under 1,5 et 2,5 buts, les deux équipes marquent).";
+    const reason = hasBelowDisplayProbability
+      ? `Des valeurs avec edge ≥ ${Math.round(minEdge * 100)} % et EV > 0 sont détectées, mais aucune n’atteint 50 % de probabilité modèle. Elles restent enregistrées pour le backtest.`
+      : hasEdgeButNegativeEV
+        ? `Des écarts ≥ ${Math.round(minEdge * 100)} % sont détectés mais l'espérance de rendement (EV) est nulle ou négative : la cote est insuffisante pour rentabiliser l'écart.`
+        : "Les probabilités issues des xG sont alignées ou inférieures aux cotes sur les marchés vérifiés (1X2, Over/Under 1,5 et 2,5 buts, les deux équipes marquent).";
     return `<div class="verdict neutral"><b class="v-title">Verdict du modèle : pas de valeur nette</b><br>
       ${reason}
       <span class="v-sub">${sub}</span></div>`;
@@ -563,9 +573,7 @@ function verdictBanner(cands, quality = null) {
       <br><button class="btn mini primary" style="margin-top:9px" ${recAttrs(candToRecord(best).market, candToRecord(best).sel, best.label, best.dec, best.p, best.edge, candToRecord(best).line)}>Enregistrer ce pari</button>
       <span class="v-sub">${sub}</span></div>`;
   });
-  const header = values.length > 1
-    ? `<div class="verdict neutral" style="margin-bottom:8px"><b class="v-title">${values.length} values détectées selon le modèle</b><br><span class="v-sub">Opportunités avec edge ≥ ${Math.round(minEdge * 100)} % et EV > 0, triées par edge décroissant.</span></div>`
-    : "";
+  const header = `<div class="verdict neutral" style="margin-bottom:8px"><b class="v-title">${values.length} value${values.length > 1 ? "s" : ""} détectée${values.length > 1 ? "s" : ""} selon le modèle</b><br><span class="v-sub">Affichage limité aux probabilités modèle ≥ 50 %, avec edge ≥ ${Math.round(minEdge * 100)} % et EV > 0, triées par edge décroissant. Les prédictions < 50 % restent enregistrées pour le backtest.</span></div>`;
   return header + blocks.join("");
 }
 
@@ -590,7 +598,7 @@ function cachedValueFor(ev) {
   if (!model) return null;
   const minEdge = (betsData.settings && betsData.settings.minEdge !== undefined) ? betsData.settings.minEdge : 0.05;
   const cands = modelCandidates(ev, model, o)
-    .filter(c => c.edge >= minEdge && c.ev !== null && c.ev !== undefined && c.ev > 0)
+    .filter(c => c.edge >= minEdge && c.ev !== null && c.ev !== undefined && c.ev > 0 && isDisplayableValue(c))
     .sort((a, b) => b.edge - a.edge);
   return cands.length ? cands[0] : null;
 }
@@ -1593,7 +1601,7 @@ function predictionOpportunities(prediction, now = Date.now()) {
   const model = predictionModelForDashboard(probs);
   if (!model || !hasSufficientData(predictionQualityForDashboard(prediction))) return [];
   const minEdge = betsData.settings && betsData.settings.minEdge !== undefined ? betsData.settings.minEdge : 0.05;
-  return modelCandidates(event, model, odds).filter(candidate => candidate.edge >= minEdge && candidate.ev !== null && candidate.ev > 0);
+  return modelCandidates(event, model, odds).filter(candidate => candidate.edge >= minEdge && candidate.ev !== null && candidate.ev > 0 && isDisplayableValue(candidate));
 }
 
 function dashboardOpportunities(predictions = predictionsData.predictions, now = Date.now()) {
@@ -4529,7 +4537,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.__PF = { fracToDecimal, parseOdds, poissonModel, poissonPMF, impliedProbs, statsPeriod, fetchJSON, compIdOf, countMissingPlayers, COMPETITIONS, kellyQuarter, currentBankroll, weatherImpact, weatherLabel, modelCandidates, bestCandidate, betOutcome, computeBetStats, modelDiagnostics, loadRefereeCardSplit, isPreMatchEvent, finishedEventsBefore, hasSufficientData, loadCompetitionsConfig, enforceCacheBudget, safeLSSetMirror, safeLSGetMirror, CACHE_MAX_BYTES, MIRROR_MAX_BYTES, ouLinesOf, visibleOuLinesOf, isVisibleOuLine, isRecordableOuMarket, modelOuProbability, ouBetWon, isOuMarket, candToRecord, marketLabel, predictionIssues, predictionProbabilityForIssue, predictionResultForIssue };
 }
 if (typeof document === "undefined") {
-  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML, openingOddsForEvent, detailSectionsHTML });
+  Object.assign(globalThis.__PF, { state, activeModelConfig, applyAutomaticEvolution, loadBetsData, modelSectionHTML, lambdasFor, modelSettingsForConfig, activeModelFor, backtestReliabilityHTML, oddsSectionHTML, backtestHTML, oddsSnapshotForEvent, compositionSnapshotForEvent, compositionAlertHTML, globalDashboardHTML, dashboardOpportunities, predictionOpportunities, verdictBanner, exportsSectionHTML, modelImportSectionHTML, betsSectionIdsForTab, normalizeHistorySectionOrder, readHistorySectionOrder, saveHistorySectionOrder, moveHistorySection, historyReorderControlsHTML, playerImpactFromEvents, loadPlayerImpact, loadAbsenceImpact, absenceBadgeHTML, absenceDashboardHTML, trainWoyImpact, loadPlayerWoy, prepareAbsenceModel, predictionProbsFor, recordPredictionForEvent, absenceAdjustLambdas, matchCardHTML, openingOddsForEvent, detailSectionsHTML });
 }
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -40,6 +40,7 @@ jobs:
           node tests/storage.test.js
           node tests/over_under.test.js
           node tests/render.test.js
+          node tests/value_display.test.js
           node tests/absence.test.js
           node tests/history_order.test.js
           node tests/evolution.test.js

@@ -188,6 +188,18 @@ class BacktestTests(unittest.TestCase):
             record["odds"], "home", record["kickoff"], bookmaker="winamax_fr",
         ))
 
+    def test_backtest_keeps_low_probability_predictions_without_bets(self):
+        prediction = self.prediction(1)
+        prediction["probs"]["full"]["home"] = 0.44
+        prediction["probs"]["full"]["over25"] = 0.56
+        records, invalid = backtest.prepare_records([prediction])
+        self.assertEqual(invalid, 0)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["probs"]["full"]["home"], 0.44)
+        self.assertEqual(records[0]["probs"]["full"]["over25"], 0.56)
+        report = backtest.build_backtest_report([prediction])
+        self.assertEqual(report["validPredictions"], 1)
+
     def test_deployment_requires_minimum_history(self):
         self.assertEqual(backtest.MIN_DEPLOY_TOTAL, 500)
         self.assertEqual(backtest.MIN_DEPLOY_TEST, 150)
